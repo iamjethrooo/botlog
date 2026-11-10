@@ -7,9 +7,10 @@ import type {
   ChannelType,
 } from "discord-api-types/v10";
 import { discordRequest } from "../discord";
+import { requireGuildManager } from "../guildAccess";
 
 import {
-  availableCommands, commandAccessToken, commandDiscord, commandPath, commandPermissions, discordApi as api, resolveCommand
+  availableCommands, commandDiscord, commandPath, commandPermissions, discordApi as api, resolveCommand
 } from '../commandManagement';
 import type { CommandType, CommandPermissionsResponseOkay } from '../commandManagement';
 import { commandPermissionPayload } from '../commandPermissions';
@@ -56,7 +57,8 @@ export const commandRouter = t.router({
         guildId: z.string(),
       })
     )
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
+      await requireGuildManager(ctx, input.guildId);
       const commands = await availableCommands(input.guildId, commandDiscord());
       return { commands: commands.map(command => ({
         ...command,
@@ -71,18 +73,11 @@ export const commandRouter = t.router({
       })
     )
     .query(async ({ ctx, input }) => {
-      if (!ctx.session) {
-        throw new TRPCError({
-          message: "Not Authenticated",
-          code: "UNAUTHORIZED",
-        });
-      }
-
       const token = process.env.DISCORD_TOKEN;
       const clientID = process.env.DISCORD_CLIENT_ID;
       const { guildId, commandId } = input;
 
-      const accessToken = await commandAccessToken(ctx.prisma, ctx.session.user?.id);
+      const accessToken = await requireGuildManager(ctx, guildId);
 
       const discord = commandDiscord();
       const registered = await resolveCommand(guildId, commandId, discord);
@@ -108,14 +103,7 @@ export const commandRouter = t.router({
     .query(async ({ ctx, input }) => {
       const { guildId, commandId } = input;
 
-      if (!ctx.session) {
-        throw new TRPCError({
-          message: "Not Authenticated",
-          code: "UNAUTHORIZED",
-        });
-      }
-
-      const accessToken = await commandAccessToken(ctx.prisma, ctx.session.user?.id);
+      const accessToken = await requireGuildManager(ctx, guildId);
       const discord = commandDiscord();
       const registered = await resolveCommand(guildId, commandId, discord);
       const command = await commandPermissions(guildId, registered, accessToken, discord);
@@ -139,14 +127,7 @@ export const commandRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const clientID = process.env.DISCORD_CLIENT_ID;
       const { guildId, commandId, permissions, type } = input;
-      if (!ctx.session) {
-        throw new TRPCError({
-          message: "Not Authenticated",
-          code: "UNAUTHORIZED",
-        });
-      }
-
-      const accessToken = await commandAccessToken(ctx.prisma, ctx.session.user?.id);
+      const accessToken = await requireGuildManager(ctx, guildId);
 
       const discord = commandDiscord();
       const registered = await resolveCommand(guildId, commandId, discord);
@@ -174,6 +155,7 @@ export const commandRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const { guildId, commandId, status } = input;
 
+      await requireGuildManager(ctx, guildId);
       const command = await resolveCommand(guildId, commandId, commandDiscord(), "Command is not registered in this guild");
       if (command.type !== 1 || !toggleableCommands.has(command.name)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "The bot does not support dashboard toggles for this command" });

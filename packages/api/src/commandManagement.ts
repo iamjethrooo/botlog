@@ -1,6 +1,5 @@
 import { TRPCError } from '@trpc/server';
 import type { APIApplicationCommandPermission } from 'discord-api-types/v10';
-import type { Context } from './createContext';
 import { discordRequest } from './discord';
 
 export type CommandType = {
@@ -63,15 +62,6 @@ export async function resolveCommand(
 
 export function commandPath(guildId: string, registered: RegisteredCommand) {
   return registered.scope === 'guild' ? `guilds/${guildId}/commands/${registered.id}` : `commands/${registered.id}`;
-}
-
-export async function commandAccessToken(prisma: Pick<Context['prisma'], 'account'>, userId: string | undefined) {
-  const account = await prisma.account.findFirst({
-    where: { userId },
-    select: { access_token: true, providerAccountId: true, user: { select: { discordId: true } } }
-  });
-  if (!account?.access_token) throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Discord login has expired' });
-  return account.access_token;
 }
 
 export async function commandPermissions(

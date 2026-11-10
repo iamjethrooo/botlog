@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { APIGuild, APIRole } from "discord-api-types/v10";
 import { TRPCError } from "@trpc/server";
 import { discordRequest } from "../discord";
+import { managedGuilds, requireGuildManager } from "../guildAccess";
 
 
 export const guildRouter = t.router({
@@ -32,12 +33,7 @@ export const guildRouter = t.router({
     .query(async ({ ctx, input }) => {
       const token = process.env.DISCORD_BOT_TOKEN;
       const { guildId } = input;
-      if (!ctx.session) {
-        throw new TRPCError({
-          message: "Not Authenticated",
-          code: "UNAUTHORIZED",
-        });
-      }
+      await requireGuildManager(ctx, guildId);
 
       const guild = await discordRequest<APIGuild>(`https://discord.com/api/v10/guilds/${guildId}`,
         { headers: { Authorization: `Bot ${token}` } }, "Fetching guild");
@@ -52,6 +48,7 @@ export const guildRouter = t.router({
     .query(async ({ ctx, input }) => {
       const { id } = input;
 
+      await requireGuildManager(ctx, id);
       const guild = await ctx.prisma.guild.findUnique({
         where: {
           id,
@@ -64,13 +61,6 @@ export const guildRouter = t.router({
           id: ctx.session?.user?.id,
         },
       });
-
-      if (guild?.ownerId !== user?.discordId) {
-        throw new TRPCError({
-          message: "UNAUTHORIZED",
-          code: "UNAUTHORIZED",
-        });
-      }
 
       return { guild, user };
     }),
@@ -162,40 +152,14 @@ export const guildRouter = t.router({
       return { guilds };
     }),
   getAll: t.procedure.query(async ({ ctx }) => {
-    if (!ctx.session) {
-      throw new TRPCError({
-        message: "Not Authenticated",
-        code: "UNAUTHORIZED",
-      });
-    }
-
-    const account = await ctx.prisma.account.findFirst({
-      where: {
-        // @ts-ignore
-        userId: ctx.session?.user?.id,
-      },
-      select: {
-        access_token: true,
-        providerAccountId: true,
-      },
-    });
-
-    if (!account || !account.access_token) {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "Account not found",
-      });
-    }
-
+    const { guilds: apiGuilds } = await managedGuilds(ctx);
     const dbGuilds = await ctx.prisma.guild.findMany({
       where: {
-        ownerId: account.providerAccountId,
+        id: { in: apiGuilds.map(guild => guild.id) },
       },
+      select: { id: true },
     });
-
-    const userGuilds = await discordRequest<APIGuild[]>("https://discord.com/api/v10/users/@me/guilds",
-      { headers: { Authorization: `Bearer ${account.access_token}` } }, "Fetching your guilds");
-    return { apiGuilds: userGuilds.filter(guild => guild.owner), dbGuilds };
+    return { apiGuilds, dbGuilds };
   }),
   getAllFromDiscordAPI: t.procedure.query(async ({ ctx }) => {
     if (!ctx.session) {

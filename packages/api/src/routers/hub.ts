@@ -3,6 +3,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import type { APIGuildChannel } from "discord-api-types/v10";
 import { discordRequest } from "../discord";
+import { requireGuildManager } from "../guildAccess";
 
 const api = "https://discord.com/api/v10";
 
@@ -26,6 +27,7 @@ export const hubRouter = t.router({
     )
     .mutation(async ({ ctx, input }) => {
       const { guildId, name } = input;
+      await requireGuildManager(ctx, guildId);
       const token = process.env.DISCORD_TOKEN;
 
       const guild = await ctx.prisma.guild.findUnique({ where: { id: guildId }, select: { hub: true, hubChannel: true } });
@@ -66,6 +68,7 @@ export const hubRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const { guildId } = input;
 
+      await requireGuildManager(ctx, guildId);
       const token = process.env.DISCORD_TOKEN;
 
       const guild = await ctx.prisma.guild.findUnique({

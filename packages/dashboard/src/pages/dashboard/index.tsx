@@ -17,7 +17,7 @@ const DashboardIndexPage: NextPage = () => {
         <h1 className="text-3xl mb-4 ml-1">Choose guild to manage</h1>
         {error && <p role="alert">{error.message}</p>}
         {isLoading && <p>Loading guilds...</p>}
-        {data?.apiGuilds?.length === 0 && <p>No owned servers found for this Discord account.</p>}
+        {data?.apiGuilds?.length === 0 && <p>No servers found where this Discord account is the owner or has Administrator permission.</p>}
         {data?.apiGuilds ? (
           <div className="flex gap-10">
             {data?.apiGuilds.map(guild => {
