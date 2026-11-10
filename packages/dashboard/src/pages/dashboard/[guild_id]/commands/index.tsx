@@ -14,7 +14,7 @@ const CommandsDashboardPage: NextPageWithLayout = () => {
     router.push('/');
   }
 
-  const { isLoading, error } = trpc.guild.getGuildAndUser.useQuery(
+  const { data: guildData, isLoading, error } = trpc.guild.getGuildAndUser.useQuery(
     { id: query as string },
     { refetchOnWindowFocus: false }
   );
@@ -23,8 +23,8 @@ const CommandsDashboardPage: NextPageWithLayout = () => {
     return <div>Loading...</div>;
   }
 
-  if (error?.data?.code === 'UNAUTHORIZED') {
-    return <div>{error.message}</div>;
+  if (error || !guildData?.guild) {
+    return <div role="alert">{error?.message ?? 'Guild unavailable'}</div>;
   }
 
   return <CommandsDashboardPageComponent query={query as string} />;
@@ -35,11 +35,11 @@ const CommandsDashboardPageComponent = ({
 }: {
   query: string;
 }): ReactElement => {
-  const { data, isLoading } = trpc.command.getCommands.useQuery({
+  const { data, isLoading, error: commandsError } = trpc.command.getCommands.useQuery({
     guildId: query as string
   });
 
-  const { data: disabledCommandsData, isLoading: disabledCommandsLoading } =
+  const { data: disabledCommandsData, isLoading: disabledCommandsLoading, error: disabledError } =
     trpc.command.getDisabledCommands.useQuery({ guildId: query as string });
 
   return (
@@ -47,6 +47,7 @@ const CommandsDashboardPageComponent = ({
       <h1 className="text-slate-200 text-3xl mb-3 ml-1">
         Enable / Disable Commands Panel
       </h1>
+      {(commandsError || disabledError) && <p role="alert">{(commandsError || disabledError)?.message}</p>}
       {data?.commands &&
       !isLoading &&
       disabledCommandsData?.disabledCommands &&
@@ -62,10 +63,12 @@ const CommandsDashboardPageComponent = ({
               )}
               name={command.name}
               description={command.description}
+              toggleSupported={command.toggleSupported}
             />
           ))}
+          {data.commands.length === 0 && <p>No guild commands are registered for this server.</p>}
         </div>
-      ) : (
+      ) : commandsError || disabledError ? null : (
         <div>Loading</div>
       )}
     </div>

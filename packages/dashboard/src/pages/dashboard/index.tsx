@@ -5,7 +5,7 @@ import { trpc } from '../../utils/trpc';
 import GuildSelectBox from '../../components/GuildSelectBox';
 
 const DashboardIndexPage: NextPage = () => {
-  const { data } = trpc.guild.getAll.useQuery();
+  const { data, error, isLoading } = trpc.guild.getAll.useQuery();
 
   return (
     <div className="bg-slate-900 h-screen text-gray-100">
@@ -15,6 +15,9 @@ const DashboardIndexPage: NextPage = () => {
       </Head>
       <main className="p-10">
         <h1 className="text-3xl mb-4 ml-1">Choose guild to manage</h1>
+        {error && <p role="alert">{error.message}</p>}
+        {isLoading && <p>Loading guilds...</p>}
+        {data?.apiGuilds?.length === 0 && <p>No owned servers found for this Discord account.</p>}
         {data?.apiGuilds ? (
           <div className="flex gap-10">
             {data?.apiGuilds.map(guild => {

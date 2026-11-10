@@ -13,7 +13,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
     router.push('/');
   }
 
-  const { data, isLoading } = trpc.guild.getGuild.useQuery({
+  const { data, isLoading, error } = trpc.guild.getGuild.useQuery({
     id: query as string
   });
 
@@ -33,15 +33,10 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
 
             <div className="bg-black text-center text-white font-semibold py-2 mb-12 rounded-xl">
               <p>
-                {isLoading && !data ? 'Loading Guild...' : data!.guild!.name}
+                {isLoading ? 'Loading Guild...' : error ? error.message : data?.guild?.name ?? 'Guild unavailable'}
               </p>
             </div>
             <div className="flex flex-col gap-8">
-              <div className="hover:text-slate-300">
-                <Link href={`/dashboard/${query}/welcome`}>
-                  <a>Welcome Message</a>
-                </Link>
-              </div>
               <div className="hover:text-slate-300">
                 <Link href={`/dashboard/${query}/commands`}>
                   <a>Commands</a>

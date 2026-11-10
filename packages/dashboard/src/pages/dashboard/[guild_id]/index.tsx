@@ -5,6 +5,7 @@ import DashboardLayout from '../../../components/DashboardLayout';
 import { getServerSession } from '../../../shared/get-server-session';
 import { trpc } from '../../../utils/trpc';
 import { NextPageWithLayout } from '../../_app';
+import Link from 'next/link';
 
 const GuildIndexPage: NextPageWithLayout = () => {
   const router = useRouter();
@@ -13,7 +14,7 @@ const GuildIndexPage: NextPageWithLayout = () => {
     router.push('/');
   }
 
-  const { isLoading, error } = trpc.guild.getGuildAndUser.useQuery(
+  const { data, isLoading, error } = trpc.guild.getGuildAndUser.useQuery(
     { id: query as string },
     { refetchOnWindowFocus: false }
   );
@@ -22,13 +23,18 @@ const GuildIndexPage: NextPageWithLayout = () => {
     return <div>Loading...</div>;
   }
 
-  if (error?.data?.code === 'UNAUTHORIZED') {
-    return <div>{error.message}</div>;
+  if (error || !data?.guild) {
+    return <div role="alert">{error?.message ?? 'Guild unavailable'}</div>;
   }
 
   return (
-    <div>
-      <h1>guild index page dynamic route</h1>
+    <div className="p-10">
+      <h1 className="text-white text-3xl mb-5">{data.guild.name}</h1>
+      <p>Manage this server&apos;s registered commands and temporary voice channels.</p>
+      <div className="flex gap-6 mt-6 text-blue-400">
+        <Link href={`/dashboard/${query}/commands`}><a>Commands</a></Link>
+        <Link href={`/dashboard/${query}/temporary_channels`}><a>Temporary channels</a></Link>
+      </div>
     </div>
   );
 };

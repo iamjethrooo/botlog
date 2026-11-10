@@ -6,5 +6,6 @@ export const getServerSession = async (ctx: {
   req: GetServerSidePropsContext['req'];
   res: GetServerSidePropsContext['res'];
 }) => {
-  return await unstable_getServerSession(ctx.req, ctx.res, nextAuthOptions);
+  const session = await unstable_getServerSession(ctx.req, ctx.res, nextAuthOptions);
+  return session?.error ? null : session;
 };

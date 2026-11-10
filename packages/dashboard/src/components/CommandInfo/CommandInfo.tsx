@@ -2,19 +2,22 @@ import { Switch } from '@headlessui/react';
 import Link from 'next/link';
 import React from 'react';
 import { trpc } from '../../utils/trpc';
+import { toast } from 'react-toastify';
 
 const CommandInfo = ({
   name,
   description,
   guildId,
   commandId,
-  disabled
+  disabled,
+  toggleSupported
 }: {
   name: string;
   description: string;
   guildId: string;
   commandId: string;
   disabled: boolean;
+  toggleSupported: boolean;
 }) => {
   const [disableSwitch, setDisableSwitch] = React.useState(false);
   const { mutate } = trpc.command.toggleCommand.useMutation();
@@ -29,11 +32,11 @@ const CommandInfo = ({
       },
       {
         onSuccess: () => {
-          utils.command.getCommands.invalidate();
           utils.command.getDisabledCommands.invalidate();
           setDisableSwitch(false);
         },
-        onError: () => {
+        onError: error => {
+          toast.error(error.message);
           setDisableSwitch(false);
         },
         onSettled: () => {
@@ -69,7 +72,7 @@ const CommandInfo = ({
             Edit
           </div>
         </Link>
-        <Switch
+        {toggleSupported ? <Switch
           disabled={disableSwitch}
           checked={!disabled}
           onChange={() => {
@@ -88,7 +91,9 @@ const CommandInfo = ({
               disabled ? 'translate-x-1' : 'translate-x-6'
             } inline-block h-4 w-4 transform rounded-full bg-white transition duration-200 ease-in-out`}
           />
-        </Switch>
+        </Switch> : <span className="text-sm text-slate-400" title="The bot does not check dashboard toggles for this command">
+          Toggle unavailable
+        </span>}
       </div>
     </div>
   );

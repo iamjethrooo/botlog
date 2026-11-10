@@ -2,9 +2,8 @@ import { t } from "../trpc";
 import { z } from "zod";
 import type { APIGuild, APIRole } from "discord-api-types/v10";
 import { TRPCError } from "@trpc/server";
-import { getFetch } from "@trpc/client";
+import { discordRequest } from "../discord";
 
-const fetch = getFetch();
 
 export const guildRouter = t.router({
   getGuild: t.procedure
@@ -40,25 +39,9 @@ export const guildRouter = t.router({
         });
       }
 
-      try {
-        const response = await fetch(
-          `https://discord.com/api/guilds/${guildId}`,
-          {
-            headers: {
-              Authorization: `Bot ${token}`,
-            },
-          }
-        );
-
-        const guild = await response.json();
-
-        return { guild };
-      } catch {
-        throw new TRPCError({
-          message: "Not Found",
-          code: "NOT_FOUND",
-        });
-      }
+      const guild = await discordRequest<APIGuild>(`https://discord.com/api/v10/guilds/${guildId}`,
+        { headers: { Authorization: `Bot ${token}` } }, "Fetching guild");
+      return { guild };
     }),
   getGuildAndUser: t.procedure
     .input(
@@ -161,74 +144,6 @@ export const guildRouter = t.router({
 
       return { guild };
     }),
-  updateWelcomeMessage: t.procedure
-    .input(
-      z.object({
-        guildId: z.string(),
-        welcomeMessage: z.string().nullable(),
-        welcomeMessageEnabled: z.boolean().nullable(),
-      })
-    )
-    .mutation(async ({ ctx, input }) => {
-      const { guildId, welcomeMessage, welcomeMessageEnabled } = input;
-
-      const guild = await ctx.prisma.guild.update({
-        where: {
-          id: guildId,
-        },
-        data: {
-          // undefined means do nothing, null will set the value to null
-          welcomeMessage: welcomeMessage ? welcomeMessage : undefined,
-          welcomeMessageEnabled: welcomeMessageEnabled
-            ? welcomeMessageEnabled
-            : undefined,
-        },
-      });
-
-      return { guild };
-    }),
-  toggleWelcomeMessage: t.procedure
-    .input(
-      z.object({
-        status: z.boolean(),
-        guildId: z.string(),
-      })
-    )
-    .mutation(async ({ ctx, input }) => {
-      const { status, guildId } = input;
-
-      const guild = await ctx.prisma.guild.update({
-        where: {
-          id: guildId,
-        },
-        data: {
-          welcomeMessageEnabled: status,
-        },
-      });
-
-      return { guild };
-    }),
-  updateWelcomeMessageChannel: t.procedure
-    .input(
-      z.object({
-        guildId: z.string(),
-        channelId: z.string(),
-      })
-    )
-    .mutation(async ({ ctx, input }) => {
-      const { guildId, channelId } = input;
-
-      const guild = await ctx.prisma.guild.update({
-        where: {
-          id: guildId,
-        },
-        data: {
-          welcomeMessageChannel: channelId,
-        },
-      });
-
-      return { guild };
-    }),
   getAllFromLocal: t.procedure
     .input(
       z.object({
@@ -278,27 +193,9 @@ export const guildRouter = t.router({
       },
     });
 
-    // fetch guilds the user is owner in from discord api using the ownerId and token
-    try {
-      const response = await fetch(`https://discord.com/api/users/@me/guilds`, {
-        headers: {
-          Authorization: `Bearer ${account.access_token}`,
-        },
-      });
-
-      const userGuilds: APIGuild[] = <APIGuild[]>await response.json();
-      if (!userGuilds.length) {
-        return { guilds: dbGuilds };
-      }
-      const guildsUserOwns = userGuilds.filter((guild) => guild.owner);
-      return { apiGuilds: guildsUserOwns, dbGuilds };
-    } catch (e) {
-      console.error(e);
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Something went wrong when trying to fetch guilds",
-      });
-    }
+    const userGuilds = await discordRequest<APIGuild[]>("https://discord.com/api/v10/users/@me/guilds",
+      { headers: { Authorization: `Bearer ${account.access_token}` } }, "Fetching your guilds");
+    return { apiGuilds: userGuilds.filter(guild => guild.owner), dbGuilds };
   }),
   getAllFromDiscordAPI: t.procedure.query(async ({ ctx }) => {
     if (!ctx.session) {
@@ -331,13 +228,8 @@ export const guildRouter = t.router({
       });
     }
 
-    const response = await fetch(`https://discord.com/api/users/@me/guilds`, {
-      headers: {
-        Authorization: `Bearer ${account.access_token}`,
-      },
-    });
-
-    const userGuilds: APIGuild[] = <APIGuild[]>await response.json();
+    const userGuilds = await discordRequest<APIGuild[]>("https://discord.com/api/v10/users/@me/guilds",
+      { headers: { Authorization: `Bearer ${account.access_token}` } }, "Fetching your guilds");
 
     return { guilds: userGuilds, discordId: account.user.discordId };
   }),
@@ -388,16 +280,8 @@ export const guildRouter = t.router({
         });
       }
 
-      const response = await fetch(
-        `https://discord.com/api/guilds/${guildId}/roles`,
-        {
-          headers: {
-            Authorization: `Bot ${token}`,
-          },
-        }
-      );
-
-      const roles: APIRole[] = <APIRole[]>await response.json();
+      const roles = await discordRequest<APIRole[]>(`https://discord.com/api/v10/guilds/${guildId}/roles`,
+        { headers: { Authorization: `Bot ${token}` } }, "Fetching guild roles");
 
       return { roles };
     }),
@@ -411,17 +295,11 @@ export const guildRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const { id, amount } = input;
 
-      const guild = await ctx.prisma.guild.findUnique({
-        where: {
-          id: id,
-        },
-      });
-
       const guildMoney = await ctx.prisma.guild.update({
         where: {
           id: id,
         },
-        data: { bank: guild!.bank + amount },
+        data: { bank: { increment: amount } },
       });
 
       return { guildMoney };
@@ -436,17 +314,11 @@ export const guildRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const { id, amount } = input;
 
-      const guild = await ctx.prisma.guild.findUnique({
-        where: {
-          id: id,
-        },
-      });
-
       const guildMoney = await ctx.prisma.guild.update({
         where: {
           id: id,
         },
-        data: { bank: guild!.bank - amount },
+        data: { bank: { decrement: amount } },
       });
 
       return { guildMoney };
@@ -480,17 +352,11 @@ export const guildRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const { id, amount } = input;
 
-      const guild = await ctx.prisma.guild.findUnique({
-        where: {
-          id: id,
-        },
-      });
-
       const guildMoney = await ctx.prisma.guild.update({
         where: {
           id: id,
         },
-        data: { thievesBank: guild!.thievesBank + amount },
+        data: { thievesBank: { increment: amount } },
       });
 
       return { guildMoney };

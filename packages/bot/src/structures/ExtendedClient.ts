@@ -16,6 +16,7 @@ dotenv.config({
 });
 
 export class ExtendedClient extends SapphireClient {
+  startupReady = false;
   readonly music: QueueClient;
   leaveTimers: { [key: string]: NodeJS.Timeout };
   snipes: Map<string, Message[]>;
@@ -62,6 +63,11 @@ export class ExtendedClient extends SapphireClient {
           port: Number.parseInt(process.env.REDIS_PORT!) || 6379,
           password: process.env.REDIS_PASSWORD || "",
           db: Number.parseInt(process.env.REDIS_DB!) || 0,
+          connectTimeout: 5000,
+          maxRetriesPerRequest: 1,
+          enableOfflineQueue: false,
+          autoResendUnfulfilledCommands: false,
+          retryStrategy: times => Math.min(times * 500, 5000),
         }),
       },
       connection: {

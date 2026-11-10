@@ -16,7 +16,7 @@ const TemporaryChannelsDashboardPage: NextPageWithLayout = () => {
     router.push('/');
   }
 
-  const { isLoading, error } = trpc.guild.getGuildAndUser.useQuery(
+  const { data: guildData, isLoading, error } = trpc.guild.getGuildAndUser.useQuery(
     { id: query as string },
     { refetchOnWindowFocus: false }
   );
@@ -25,8 +25,8 @@ const TemporaryChannelsDashboardPage: NextPageWithLayout = () => {
     return <div>Loading...</div>;
   }
 
-  if (error?.data?.code === 'UNAUTHORIZED') {
-    return <div>{error.message}</div>;
+  if (error || !guildData?.guild) {
+    return <div role="alert">{error?.message ?? 'Guild unavailable'}</div>;
   }
 
   return <TemporaryChannelsDashboardPageComponent query={query as string} />;
@@ -58,9 +58,9 @@ const TemporaryChannelsDashboardPageComponent = ({
             });
             utils.guild.getGuild.invalidate();
           },
-          onError: () => {
+          onError: error => {
             setIsToggling(false);
-            toast.error('Error!', {
+            toast.error(error.message, {
               position: 'top-right',
               autoClose: 5000,
               hideProgressBar: false,
@@ -89,9 +89,9 @@ const TemporaryChannelsDashboardPageComponent = ({
             });
             utils.guild.getGuild.invalidate();
           },
-          onError: () => {
+          onError: error => {
             setIsToggling(false);
-            toast.error('Error!', {
+            toast.error(error.message, {
               position: 'top-right',
               autoClose: 5000,
               hideProgressBar: false,
@@ -109,7 +109,7 @@ const TemporaryChannelsDashboardPageComponent = ({
   const { mutate: createHub } = trpc.hub.create.useMutation();
   const { mutate: deleteHub } = trpc.hub.delete.useMutation();
   const utils = trpc.useContext();
-  const { data, isLoading } = trpc.guild.getGuild.useQuery({
+  const { data, isLoading, error } = trpc.guild.getGuild.useQuery({
     id: query as string
   });
 
@@ -122,6 +122,7 @@ const TemporaryChannelsDashboardPageComponent = ({
         Creating a hub enables users to create their own temporary voice
         channels with permissions over it
       </p>
+      {error && <p role="alert">{error.message}</p>}
       {data?.guild && !isLoading ? (
         <div className="flex flex-col gap-4">
           <h3>
@@ -143,7 +144,7 @@ const TemporaryChannelsDashboardPageComponent = ({
               : 'Enable'}
           </button>
         </div>
-      ) : (
+      ) : error ? null : (
         <div>Loading...</div>
       )}
     </div>
