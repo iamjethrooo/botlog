@@ -19,7 +19,7 @@ function load(source, deps, globals={}) {
 }
 const source = file => fs.readFileSync(path.join(root,file),'utf8');
 function fixture(options={}) {
-  const trace=[], accountQueries=[];
+  const trace=[], accountQueries=[], activity=[];
   const env={DISCORD_CLIENT_ID:'app',DISCORD_TOKEN:'fixture-bot'};
   const response=(status,body)=>({ok:status>=200&&status<300,status,json:async()=>{
     if(options.invalidJSON)throw Error('invalid JSON');return body;
@@ -44,11 +44,17 @@ function fixture(options={}) {
   const management=load(source('packages/api/src/commandManagement.ts'),{'@trpc/server':{TRPCError},'./discord':discord},{process:{env}});
   const guildAccess=load(source('packages/api/src/guildAccess.ts'),{'@trpc/server':{TRPCError},'./discord':discord});
   const permissions=load(source('packages/api/src/commandPermissions.ts'),{});
+  const dashboardActivity=load(source('packages/api/src/dashboardActivity.ts'),{'@trpc/server':{TRPCError}});
   const router=load(source('packages/api/src/routers/command.ts'),{'../trpc':{t:initTRPC.context().create()},zod:require('zod'),'@trpc/server':{TRPCError},
-    '../discord':discord,'../commandManagement':management,'../commandPermissions':permissions,'../guildAccess':guildAccess},{process:{env}}).commandRouter;
+    '../discord':discord,'../commandManagement':management,'../commandPermissions':permissions,'../guildAccess':guildAccess,
+    '../dashboardActivity':dashboardActivity},{process:{env}}).commandRouter;
   const prisma={account:{findUnique:async q=>{accountQueries.push(q);return options.expired?null:{userId:'owner',access_token:'fixture-oauth'};}},
-    guild:{findUnique:async()=>({disabledCommands:[]}),update:async args=>args}};
-  return {caller:router.createCaller({session:options.anonymous?null:session,prisma}),trace,accountQueries};
+    guild:{findUnique:async()=>({disabledCommands:[]}),update:async args=>args},
+    dashboardActivity:{create:async ({data})=>{
+      if(options.activityFailure)throw Error('Fixture write failure');
+      activity.push(plain(data));
+    }}};
+  return {caller:router.createCaller({session:options.anonymous?null:session,prisma}),trace,accountQueries,activity};
 }
 test('scope collisions, same-name different type, command ID validation and response shapes',async()=>{
   const f=fixture();
@@ -93,7 +99,20 @@ test('exact PUT body/headers preserve overrides in allow, deny and existing arbi
     assert.deepEqual(plain(sent.init.headers),{Authorization:'Bearer fixture-oauth','Content-Type':'application/json'});
     assert.ok(sent.url.endsWith('/guilds/guild/commands/local/permissions'));
     assert.deepEqual(plain(result),{command:{id:'local',application_id:'app',guild_id:'guild',...expected}});
+    assert.deepEqual(f.activity,[{
+      guildId:'guild',actorDiscordId:'discord-owner',kind:'COMMAND_PERMISSIONS',commandName:'/play',
+      before:{roles:[{id:'old-role',allowed:true}]},
+      after:{roles:[{id:'guild',allowed:type==='allow'},{id:'new-role',allowed:type!=='allow'}]}
+    }]);
   }
+});
+test('permission audit failure reports Discord success without reissuing the write', async () => {
+  const f=fixture({activityFailure:true});
+  const result=await f.caller.editCommandPermissions({...input,type:'deny',permissions:[]});
+  assert.equal(result.activityRecorded,false);
+  assert.equal(result.command.id,input.commandId);
+  assert.equal(f.trace.filter(call=>call.init.method==='PUT').length,1);
+  assert.deepEqual(f.activity,[]);
 });
 test('10066 fallback is restricted to permissions GET after registration validation',async()=>{
   const f=fixture({permissionStatus:404,discordCode:10066});

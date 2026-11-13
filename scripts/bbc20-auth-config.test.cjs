@@ -28,6 +28,7 @@ function load(file, deps, globals = {}) {
 }
 const identity = load('packages/dashboard/src/server/discord-identity.ts', {});
 const requestGuard = load('packages/dashboard/src/server/request-guard.ts', {}, { process: { env } });
+const signIn = load('packages/dashboard/src/shared/sign-in-url.ts', {});
 function fixture(users = []) {
   let state = { users: structuredClone(users), accounts: [], sessions: [], writes: [] };
   let queue = Promise.resolve(), failures = [], accountFailures = [], count = 0;
@@ -111,7 +112,7 @@ function options(f) {
     session: { ...authOptions.session, updateAge: 86400, generateSessionToken: () => 'token-' + (++sequence) },
     provider: { id: 'discord', type: 'oauth' }, events: {}, jwt: {},
     cookies: { sessionToken: { name: 'fixture-session', options: {} } },
-    logger: { debug() {}, error() {} }, url: origin + '/api/auth', callbackUrl: origin + '/dashboard', pages: {} };
+    logger: { debug() {}, error() {} }, url: origin + '/api/auth', callbackUrl: origin + '/dashboard' };
 }
 async function login(f, opts, { raw = profile(), account = oauth(), sessionToken, failExchange } = {}) {
   const file = path.join(nextAuthRoot, 'core/routes/callback.js');
@@ -215,7 +216,8 @@ test('session identity, OAuth expiry, missing account and reauthentication', asy
   const expired = await opts.callbacks.session({ session: session(), user: f.state.users[0] });
   assert.equal(expired.error, 'DiscordTokenExpired');
   const guards = load('packages/dashboard/src/shared/get-server-session.ts', {
-    'next-auth': { unstable_getServerSession: async () => expired }, '../pages/api/auth/[...nextauth]': { authOptions: opts }
+    'next-auth': { unstable_getServerSession: async () => expired },
+    '../pages/api/auth/[...nextauth]': { authOptions: opts }, './sign-in-url': signIn
   });
   assert.equal(await guards.getServerSession({ req: {}, res: {} }), null);
   const context = load('packages/api/src/createContext.ts', {
@@ -227,6 +229,35 @@ test('session identity, OAuth expiry, missing account and reauthentication', asy
   assert.equal((await opts.callbacks.session({ session: session(), user: f.state.users[0] })).error, undefined);
   f.state.accounts.length = 0;
   assert.equal((await opts.callbacks.session({ session: session(), user: f.state.users[0] })).error, 'DiscordTokenExpired');
+});
+test('page session guard redirects missing and expired sessions with the original destination', async () => {
+  const fresh = { user: { id: 'user-id' } };
+  let currentSession;
+  const { requirePageSession } = load('packages/dashboard/src/shared/get-server-session.ts', {
+    'next-auth': { unstable_getServerSession: async () => currentSession },
+    '../pages/api/auth/[...nextauth]': {}, './sign-in-url': signIn
+  });
+  const ctx = { req: {}, res: {}, resolvedUrl: '/dashboard/123/commands?view=roles&sort=name' };
+  for (const invalid of [null, { user: {} }, { ...fresh, error: 'DiscordTokenExpired' }]) {
+    currentSession = invalid;
+    const { redirect } = await requirePageSession(ctx);
+    assert.equal(redirect.permanent, false);
+    const target = new URL(redirect.destination, origin);
+    assert.equal(target.origin, origin);
+    assert.equal(target.pathname, '/signin');
+    assert.equal(target.searchParams.get('callbackUrl'), ctx.resolvedUrl);
+  }
+  currentSession = fresh;
+  assert.equal((await requirePageSession(ctx)).props.session, fresh);
+});
+test('sign-in return paths preserve app routes and reject external or auth destinations', () => {
+  for (const path of ['/', '/dashboard', '/dashboard/123/commands?view=roles#editor']) {
+    assert.equal(signIn.resolveSignInReturnPath(path, origin), path);
+    assert.equal(signIn.resolveSignInReturnPath(origin + path, origin), path);
+  }
+  for (const path of [undefined, '/signin', '/api/auth/signout', '//foreign.invalid/dashboard', 'https://foreign.invalid/', 'javascript:alert(1)']) {
+    assert.equal(signIn.resolveSignInReturnPath(path, origin), '/dashboard');
+  }
 });
 test('NextAuth session expiry/logout/errors preserve user data and other sessions', async () => {
   const f = fixture([user()]), opts = options(f); await login(f, opts);
@@ -262,7 +293,7 @@ test('Discord callback validates its current issuer and state before token excha
   const token = await client.oauthCallback(provider.callbackUrl, { code: 'fixture', state: 'same', iss: 'https://discord.com' }, { state: 'same' });
   assert.equal(token.access_token, 'fixture'); assert.equal(grants, 1);
 });
-test('callback redirects stay on the canonical browser origin; built-in login/logout pages remain', () => {
+test('callback redirects stay on the canonical browser origin', () => {
   const opts = options(fixture());
   for (const url of ['https://foreign.invalid', '//foreign.invalid', 'http://localhost:3001', 'javascript:alert(1)']) {
     assert.equal(opts.callbacks.redirect({ url, baseUrl: origin }), origin);
@@ -279,9 +310,11 @@ test('callback redirects stay on the canonical browser origin; built-in login/lo
     '../../../env/server.mjs': { env }, '../../../server/discord-identity': identity,
     '../../../server/request-guard': requestGuard
   }).authOptions;
-  assert.equal(raw.pages, undefined);
+  assert.equal(raw.pages.signIn, '/signin');
+  assert.equal(raw.pages.error, '/signin');
+  assert.equal(raw.pages.signOut, undefined);
 });
-test('installed NextAuth renders login/logout/error and rejects callback without state or signin without CSRF', async () => {
+test('installed NextAuth uses the custom sign-in page and keeps OAuth and CSRF checks', async () => {
   const file = path.join(nextAuthRoot, 'core/index.js'), exports = {};
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { exports, Request, URL, Date, URLSearchParams,
     require(id) {
@@ -293,13 +326,28 @@ test('installed NextAuth renders login/logout/error and rejects callback without
   async function request(action, extra = {}) {
     return exports.AuthHandler({ options: opts, req: { action, method: 'GET', cookies: {}, headers: {}, query: { nextauth: [action] }, ...extra } });
   }
-  const signin = await request('signin'); assert.match(signin.body, /Sign in with Discord/i); assert.match(signin.body, /csrfToken/);
+  const signin = await request('signin', { query: { nextauth: ['signin'], callbackUrl: '/dashboard/123?view=roles' } });
+  const destination = new URL(signin.redirect, origin);
+  assert.equal(destination.pathname, '/signin');
+  assert.equal(destination.searchParams.get('callbackUrl'), origin + '/dashboard/123?view=roles');
   const signout = await request('signout'); assert.match(signout.body, /Sign out/i);
-  const error = await request('error', { error: 'AccessDenied' }); assert.equal(error.status, 403);
+  const error = await request('error', { error: 'AccessDenied' });
+  assert.equal(error.redirect, '/signin?error=AccessDenied');
   const callback = await request('callback', { providerId: 'discord', query: { nextauth: ['callback', 'discord'], code: 'fixture' } });
   assert.match(callback.redirect, /error=OAuthCallback/);
   const noCsrf = await request('signin', { method: 'POST', providerId: 'discord', body: {} });
   assert.match(noCsrf.redirect, /csrf=true/);
+  const csrf = await request('csrf');
+  const cookies = Object.fromEntries(csrf.cookies.map(cookie => [cookie.name, cookie.value]));
+  const start = await request('signin', {
+    method: 'POST', providerId: 'discord', cookies,
+    body: { csrfToken: csrf.body.csrfToken, callbackUrl: '/dashboard/123?view=roles' }
+  });
+  const authorization = new URL(start.redirect);
+  assert.equal(authorization.origin, 'https://discord.com');
+  assert.equal(authorization.searchParams.get('redirect_uri'), origin + '/api/auth/callback/discord');
+  assert.ok(authorization.searchParams.get('state'));
+  assert.equal(start.cookies.find(cookie => cookie.name === 'next-auth.callback-url')?.value, origin + '/dashboard/123?view=roles');
 });
 test('URL precedence, loopback launch and invalid configuration', async () => {
   assert.equal(getApiUrl({ NEXTAUTH_URL: origin }), origin + '/api/trpc');

@@ -1,5 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
+
+export const economyInteger = z.number().int().min(-2147483648).max(2147483647);
 
 // Only retry errors that guarantee the transaction was rolled back. Never retry
 // transport/commit-unknown errors, and never put Discord side effects here.

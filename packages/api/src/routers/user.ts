@@ -1,6 +1,6 @@
 import { t } from "../trpc";
 import { z } from "zod";
-import { economyError, economySetting, economyTransaction } from "../economy";
+import { economyError, economyInteger, economySetting, economyTransaction } from "../economy";
 
 export const userRouter = t.router({
   transfer: t.procedure
@@ -204,16 +204,17 @@ export const userRouter = t.router({
       z.object({
         id: z.string(),
         jailTime: z.string(),
+        lastHeistDate: z.string().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const { id, jailTime } = input;
+      const { id, jailTime, lastHeistDate } = input;
 
       const jt = await ctx.prisma.user.update({
         where: {
           discordId: id,
         },
-        data: { jailTime: jailTime },
+        data: { jailTime, lastHeistDate },
       });
 
       return { jt };
@@ -241,7 +242,7 @@ export const userRouter = t.router({
     .input(
       z.object({
         id: z.string(),
-        cash: z.number(),
+        cash: economyInteger,
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -260,7 +261,7 @@ export const userRouter = t.router({
     .input(
       z.object({
         id: z.string(),
-        cash: z.number(),
+        cash: economyInteger,
       })
     )
     .mutation(async ({ ctx, input }) => {

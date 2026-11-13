@@ -7,6 +7,8 @@ import * as fs from "fs";
 import { topicFile } from '../lib/topicState';
 import { setInterval } from '../lib/lifecycle';
 
+const retryDelay = 30_000;
+
 @ApplyOptions<ListenerOptions>({
   once: true,
   event: "ready",
@@ -30,18 +32,24 @@ export class ReadyListener extends Listener {
     });
     console.log(`Fetched Inmate ID: ${roleIdInmate}`);
 
-    let inmateRole = guild.roles.cache.find((role) => role.id == roleIdInmate!);
-    console.log("Fetched Inmate Role");
+    const inmateChecks = new Map<string, { at: number }>();
+    client.on("guildMemberUpdate", (oldMember, member) => {
+      if (member.guild.id === guild.id && roleIdInmate &&
+          oldMember.roles.cache.has(roleIdInmate) !== member.roles.cache.has(roleIdInmate)) {
+        inmateChecks.delete(member.id);
+      }
+    });
 
     let lastExecutionTime = 1762695426597;
     //await guild.members.fetch();
     //console.log("Fetched guild members");
 
-    extendedClient.activeGiveaways = (
-      await trpcNode.giveaway.getActive.query()
-    ).map((giveaway) => {
-      return giveaway.giveawayId;
-    });
+    for (const giveaway of await trpcNode.giveaway.getActive.query()) {
+      if (!extendedClient.activeGiveaways.has(giveaway.giveawayId)) {
+        const endsAt = Number(giveaway.endsAt);
+        extendedClient.activeGiveaways.set(giveaway.giveawayId, Number.isSafeInteger(endsAt) ? endsAt : 0);
+      }
+    }
 
     let running = false;
     extendedClient.intervals.reliability = setInterval(async () => {
@@ -53,23 +61,34 @@ export class ReadyListener extends Listener {
         const currentTime = Date.now();
         //console.log(currentTime);
 
-        let inmates = guild.roles.cache
-          .get(String(roleIdInmate))
-          ?.members.map((member) => member.id);
-        for (const inmate of inmates ?? []) {
+        const inmateRole = guild.roles.cache.get(String(roleIdInmate));
+        const inmates = inmateRole?.members;
+        for (const inmate of inmateChecks.keys()) {
+          if (!inmates?.has(inmate)) inmateChecks.delete(inmate);
+        }
+        for (const inmate of inmates?.keys() ?? []) {
+          let check = inmateChecks.get(inmate);
+          if (check && currentTime < check.at) continue;
+          if (!check) {
+            check = { at: 0 };
+            inmateChecks.set(inmate, check);
+          }
           try {
-            let user = await trpcNode.user.getUserById.query({
-              id: inmate,
-            });
-            let lastHeistDate = Number(user.user?.lastHeistDate);
-            if (
-              (Date.now() - lastHeistDate) / 1000 >
-              Number(user.user?.jailTime)
-            ) {
-              let member = guild.members.cache.get(inmate);
-              await member?.roles.remove(inmateRole!);
+            const { user } = await trpcNode.user.getUserById.query({ id: inmate });
+            const member = inmateRole?.members.get(inmate);
+            if (!inmateRole || !member || inmateChecks.get(inmate) !== check) continue;
+            const releaseAt = Number(user?.lastHeistDate) + Number(user?.jailTime) * 1000;
+            if (!Number.isFinite(releaseAt)) {
+              throw new Error("Missing or invalid jail deadline");
             }
+            if (Date.now() <= releaseAt) {
+              check.at = Math.floor(releaseAt) + 1;
+              continue;
+            }
+            await member.roles.remove(inmateRole);
+            check.at = Date.now() + retryDelay;
           } catch (error) {
+            check.at = Date.now() + retryDelay;
             console.error(`Inmate release failed (${inmate})`, error);
           }
         }
@@ -116,26 +135,24 @@ export class ReadyListener extends Listener {
         // #endregion
 
         // #region Giveaway
-        // Snapshot avoids skipping the next ID when successful work removes an entry.
-        for (const giveawayId of [...extendedClient.activeGiveaways]) {
+        for (const [giveawayId, checkAt] of [...extendedClient.activeGiveaways]) {
+          if (Date.now() < checkAt) continue;
           try {
-            const giveaway = await trpcNode.giveaway.getById.mutate({
-              giveawayId: giveawayId.toString(),
-            });
-            if (giveaway && (!Number.isSafeInteger(Number(giveaway.endsAt)) || Number(giveaway.endsAt) <= 0))
-              throw Error(`Invalid giveaway end time (${giveawayId})`);
-            if (!giveaway || giveaway.ended || Date.now() >= Number(giveaway.endsAt)) {
-              if (giveaway && !giveaway.ended) {
-                await completeGiveaway(giveaway, client.channels.cache.get(
-                  String(process.env.GIVEAWAY_CHANNEL_ID)
-                ) as TextChannel);
+            const giveaway = await trpcNode.giveaway.getById.mutate({ giveawayId });
+            if (giveaway && !giveaway.ended) {
+              const endsAt = Number(giveaway.endsAt);
+              if (!Number.isSafeInteger(endsAt) || endsAt <= 0) throw Error("Invalid giveaway end time");
+              if (Date.now() < endsAt) {
+                extendedClient.activeGiveaways.set(giveawayId, endsAt);
+                continue;
               }
-
-              // Remove giveaway from active list
-              const index = extendedClient.activeGiveaways.indexOf(giveawayId);
-              if (index >= 0) extendedClient.activeGiveaways.splice(index, 1);
+              await completeGiveaway(giveaway, client.channels.cache.get(
+                String(process.env.GIVEAWAY_CHANNEL_ID)
+              ) as TextChannel);
             }
+            extendedClient.activeGiveaways.delete(giveawayId);
           } catch (error) {
+            extendedClient.activeGiveaways.set(giveawayId, Date.now() + retryDelay);
             console.error(`Scheduled giveaway failed (${giveawayId})`, error);
           }
         }

@@ -24,13 +24,14 @@ function load(file, trpc) {
     require(id) {
       if (id === '../trpc' && file.includes('/api/')) return { t };
       if (id === '../../trpc' && file.includes('/bot/')) return { trpcNode: trpc };
-      if (id === '@trpc/server' || id === 'zod') return require(id);
+      if (id === '@trpc/server' || id === 'zod' || id === 'discord-api-types/v10') return require(id);
       if (id === '@trpc/client') return { getFetch: () => () => { throw Error('Network forbidden'); } };
       if (id === '../economy') return load('packages/api/src/economy.ts');
       // Load the actual error boundary; this suite must never send a Discord request.
       if (id === '../discord') return load('packages/api/src/discord.ts');
       if (id === '../guildAccess') return load('packages/api/src/guildAccess.ts');
-      if (id === './discord' && file.endsWith('/guildAccess.ts')) return load('packages/api/src/discord.ts');
+      if (id === './discord') return load('packages/api/src/discord.ts');
+      if (id === '../guildFeatureHealth') return load('packages/api/src/guildFeatureHealth.ts');
       if (id === '@sapphire/decorators') return { ApplyOptions: () => x => x };
       if (id === '@sapphire/framework') return { Command: class {}, container };
       if (id === 'discord.js') return { EmbedBuilder, ApplicationCommandOptionType };
@@ -133,6 +134,24 @@ test('concurrent cash, guild-bank and inventory arithmetic preserves every delta
   assert.equal(f.state().guild[0].bank, 25);
   assert.equal(f.state().guild[0].thievesBank, 30);
   assert.equal(f.state().inventory[0].amount, 4);
+});
+
+test('economy inputs preserve signed adjustments and unlimited stock but reject invalid quantities', async () => {
+  const f = fixture();
+  await f.user.subtractCash({ id: 'sender', cash: 101 });
+  await f.guild.subtractFromBank({ id: 'guild', amount: 1 });
+  assert.equal(f.state().user[0].cash, -1);
+  assert.equal(f.state().guild[0].bank, -1);
+  const item = { name: 'New item', emoji: '', description: '', buyPrice: 0, stock: -2,
+    stackable: true, consumable: true, roleGiven: '' };
+  await f.item.create(item);
+  await f.inventory.create({ userId: 'sender', itemId: 1, amount: 0 });
+  for (const invalid of [-1, 0.5, 2147483648]) {
+    await assert.rejects(f.inventory.create({ userId: 'sender', itemId: 1, amount: invalid }), { code: 'BAD_REQUEST' });
+    await assert.rejects(f.item.create({ ...item, buyPrice: invalid }), { code: 'BAD_REQUEST' });
+  }
+  await assert.rejects(f.user.addCash({ id: 'sender', cash: 0.5 }), { code: 'BAD_REQUEST' });
+  await assert.rejects(f.guild.addToBank({ id: 'guild', amount: 2147483648 }), { code: 'BAD_REQUEST' });
 });
 
 test('existing/new recipients receive funds, sender is debited, starting cash is applied once', async () => {

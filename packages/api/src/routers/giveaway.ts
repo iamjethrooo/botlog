@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { t } from "../trpc";
 import { z } from "zod";
 import { economyError, economyTransaction } from "../economy";
@@ -191,15 +192,14 @@ export const giveawayRouter = t.router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const { giveawayId } = input;
-
-      const giveaway = await ctx.prisma.giveaway.deleteMany({
-        where: {
-          giveawayId,
-        },
-      });
-
-      return giveaway;
+      try {
+        return await ctx.prisma.giveaway.deleteMany({ where: input });
+      } catch (error) {
+        if ((error as { code?: string })?.code === "P2003") {
+          throw new TRPCError({ code: "CONFLICT", message: "A giveaway with entries cannot be deleted." });
+        }
+        throw error;
+      }
     }),
   // #endregion
 });

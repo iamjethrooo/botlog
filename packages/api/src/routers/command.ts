@@ -8,6 +8,7 @@ import type {
 } from "discord-api-types/v10";
 import { discordRequest } from "../discord";
 import { requireGuildManager } from "../guildAccess";
+import { dashboardSettingsTransaction, recordDashboardActivity, roleRulesForActivity } from "../dashboardActivity";
 
 import {
   availableCommands, commandDiscord, commandPath, commandPermissions, discordApi as api, resolveCommand
@@ -132,15 +133,31 @@ export const commandRouter = t.router({
       const discord = commandDiscord();
       const registered = await resolveCommand(guildId, commandId, discord);
       const current = await commandPermissions(guildId, registered, accessToken, discord);
+      const payload = commandPermissionPayload(guildId, type, permissions, current.permissions);
       const command = await discordRequest<CommandPermissionsResponseOkay>(
         `${api}/applications/${clientID}/guilds/${guildId}/commands/${commandId}/permissions`,
         {
           method: "PUT",
           headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-          body: JSON.stringify(commandPermissionPayload(guildId, type, permissions, current.permissions)),
+          body: JSON.stringify(payload),
         },
         "Updating command permissions"
       );
+      const before = roleRulesForActivity(current.permissions);
+      const after = roleRulesForActivity(command?.permissions ?? payload.permissions);
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        try {
+          await recordDashboardActivity(ctx.prisma, ctx.session, guildId, {
+            kind: 'COMMAND_PERMISSIONS',
+            commandName: registered.type === 1 ? `/${registered.name}` : registered.name,
+            before, after
+          });
+        } catch {
+          // Discord already committed the change, so report the logging failure
+          // separately. Retrying the whole mutation would issue another PUT.
+          return { command, activityRecorded: false as const };
+        }
+      }
       return { command };
     }),
 
@@ -161,48 +178,24 @@ export const commandRouter = t.router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "The bot does not support dashboard toggles for this command" });
       }
 
-      const guild = await ctx.prisma.guild.findUnique({
-        where: {
-          id: guildId,
-        },
-        select: {
-          disabledCommands: true,
-        },
+      return dashboardSettingsTransaction(ctx.prisma, async tx => {
+        const guild = await tx.guild.findUnique({ where: { id: guildId } });
+        if (!guild) throw new TRPCError({ message: 'Guild not found', code: 'NOT_FOUND' });
+
+        const wasDisabled = guild.disabledCommands.includes(commandId);
+        if (wasDisabled === status) return { updatedGuild: guild };
+
+        const disabledCommands = status ? [...guild.disabledCommands, commandId] :
+          guild.disabledCommands.filter(id => id !== commandId);
+        const updatedGuild = await tx.guild.update({
+          where: { id: guildId },
+          data: { disabledCommands: { set: disabledCommands } },
+        });
+        await recordDashboardActivity(tx, ctx.session, guildId, {
+          kind: 'COMMAND_TOGGLE', commandName: `/${command.name}`,
+          before: { enabled: !wasDisabled }, after: { enabled: !status }
+        });
+        return { updatedGuild };
       });
-
-      if (!guild) {
-        throw new TRPCError({
-          message: "Guild not found",
-          code: "NOT_FOUND",
-        });
-      }
-
-      let updatedGuild;
-
-      if (status) {
-        updatedGuild = await ctx.prisma.guild.update({
-          where: {
-            id: guildId,
-          },
-          data: {
-            disabledCommands: {
-              set: guild.disabledCommands.includes(commandId) ? guild.disabledCommands : [...guild.disabledCommands, commandId],
-            },
-          },
-        });
-      } else {
-        updatedGuild = await ctx.prisma.guild.update({
-          where: {
-            id: guildId,
-          },
-          data: {
-            disabledCommands: {
-              set: guild?.disabledCommands.filter((cid) => cid !== commandId),
-            },
-          },
-        });
-      }
-
-      return { updatedGuild };
     }),
 });

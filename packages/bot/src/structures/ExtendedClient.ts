@@ -29,7 +29,7 @@ export class ExtendedClient extends SapphireClient {
   rrPlayers: [];
   rrBet: Number;
   rrIsOngoing: boolean;
-  activeGiveaways: String[];
+  activeGiveaways = new Map<string, number>();
   holdupMembers: String[];
   holdupLeader: String;
   holdupIsOngoing: boolean;
@@ -106,7 +106,6 @@ export class ExtendedClient extends SapphireClient {
     this.rrPlayers = [];
     this.rrBet = 0;
     this.rrIsOngoing = false;
-    this.activeGiveaways = [];
     this.holdupMembers = [];
     this.holdupLeader = "";
     this.holdupVictim = "";
@@ -128,7 +127,7 @@ declare module "@sapphire/framework" {
     rrPlayers: String[];
     rrBet: Number;
     rrIsOngoing: boolean;
-    activeGiveaways: String[];
+    activeGiveaways: Map<string, number>;
     holdupMembers: String[];
     holdupLeader: String;
     holdupIsOngoing: boolean;

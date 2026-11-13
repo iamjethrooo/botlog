@@ -20,6 +20,8 @@ const perms = [
 const scope = perms.join(' ');
 
 export const authOptions: NextAuthOptions = {
+  theme: { colorScheme: 'dark', brandColor: '#4f46e5' },
+  pages: { signIn: '/signin', error: '/signin' },
   // Include user.id on session
   callbacks: {
     async signIn({ account, profile }) {
@@ -81,13 +83,16 @@ export const authOptions: NextAuthOptions = {
 const handler = NextAuth(authOptions);
 export default function auth(req: NextApiRequest, res: NextApiResponse) {
   // NextAuth's own CSRF-protected form posts require urlencoded content.
-  // The Discord callback is a cross-site top-level navigation by design. Only
-  // this GET navigation may reach NextAuth's existing OAuth state/issuer checks.
+  // Discord's callback can redirect to NextAuth's error route. Both are
+  // top-level navigations, as is a visit to the legacy sign-in URL.
   const route = req.query.nextauth;
-  const oauthNavigation = req.method === 'GET' && Array.isArray(route) &&
-    route.length === 2 && route[0] === 'callback' && route[1] === 'discord' &&
+  const isAuthPage = Array.isArray(route) && route.length === 1 &&
+    (route[0] === 'signin' || route[0] === 'error');
+  const isDiscordCallback = Array.isArray(route) &&
+    route.length === 2 && route[0] === 'callback' && route[1] === 'discord';
+  const authNavigation = req.method === 'GET' && (isAuthPage || isDiscordCallback) &&
     req.headers.origin === undefined && req.headers['sec-fetch-mode'] === 'navigate' &&
     req.headers['sec-fetch-dest'] === 'document';
-  if (!guardApiRequest(req, res, false, process.env, oauthNavigation)) return;
+  if (!guardApiRequest(req, res, false, process.env, authNavigation)) return;
   return handler(req, res);
 }

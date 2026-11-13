@@ -5,15 +5,23 @@ function requireEnv(env, keys) {
   if (missing.length) throw new Error(`Missing runtime settings: ${missing.join(', ')}`);
 }
 
-function requestReady(origin, timeout = 3000) {
+function requestStatus(origin, pathname, timeout) {
   return new Promise((resolve, reject) => {
-    const request = http.get(new URL('/api/health', origin), response => {
+    const request = http.get(new URL(pathname, origin), response => {
       response.resume();
-      response.statusCode === 200 ? resolve() : reject(new Error('Dashboard not ready'));
+      response.statusCode === 200 ? resolve() : reject(new Error(`Dashboard probe failed: ${pathname}`));
     });
-    request.setTimeout(timeout, () => request.destroy(new Error('Dashboard readiness timeout')));
+    request.setTimeout(timeout, () => request.destroy(new Error(`Dashboard probe timed out: ${pathname}`)));
     request.on('error', reject);
   });
+}
+
+function requestReady(origin, timeout = 3000) {
+  return requestStatus(origin, '/api/health', timeout);
+}
+
+function requestLive(origin, timeout = 3000) {
+  return requestStatus(origin, '/api/live', timeout);
 }
 
 async function waitFor(check, { timeout = 120000, interval = 2000 } = {}) {
@@ -27,4 +35,4 @@ async function waitFor(check, { timeout = 120000, interval = 2000 } = {}) {
   }
 }
 
-module.exports = { requireEnv, requestReady, waitFor };
+module.exports = { requireEnv, requestReady, requestLive, waitFor };

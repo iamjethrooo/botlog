@@ -4,7 +4,7 @@ import type { NextApiRequest } from 'next';
 // per-procedure authorization (BBC-25). Do not trust forwarded host/origin headers.
 export function guardApiRequest(req: Pick<NextApiRequest, 'headers' | 'method'>,
   res: { status(code: number): { json(body: unknown): unknown } },
-  jsonMutation = true, env = process.env, oauthNavigation = false): boolean {
+  jsonMutation = true, env = process.env, authNavigation = false): boolean {
   let external: URL, internal: URL;
   try {
     external = new URL(env.NEXTAUTH_URL!);
@@ -20,7 +20,7 @@ export function guardApiRequest(req: Pick<NextApiRequest, 'headers' | 'method'>,
   const origin = req.headers.origin;
   // Exact match deliberately rejects null, credentials, paths and malformed origins.
   if ((origin !== undefined && origin !== external.origin) ||
-      (req.headers['sec-fetch-site'] === 'cross-site' && !oauthNavigation)) {
+      (req.headers['sec-fetch-site'] === 'cross-site' && !authNavigation)) {
     res.status(403).json({ error: 'Foreign browser request' }); return false;
   }
   // Browser requests must target the canonical browser host. Internal bot calls

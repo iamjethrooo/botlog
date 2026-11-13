@@ -95,7 +95,7 @@ export class GiveawayCommand extends Command {
         dateStarted: Math.round(Date.now() / 1000).toString(),
       });
 
-      if (!client.activeGiveaways.includes(interaction.id)) client.activeGiveaways.push(interaction.id);
+      client.activeGiveaways.set(interaction.id, Number(endsAt));
       if (attachment == null) {
         await interaction.editReply({
           content: "🎉Giveaway🎉",

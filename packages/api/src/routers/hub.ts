@@ -4,6 +4,9 @@ import { TRPCError } from "@trpc/server";
 import type { APIGuildChannel } from "discord-api-types/v10";
 import { discordRequest } from "../discord";
 import { requireGuildManager } from "../guildAccess";
+import { dashboardSettingsTransaction, recordDashboardActivity } from "../dashboardActivity";
+import type { VoiceHubSettings } from "../dashboardActivity";
+import type { Context } from "../createContext";
 
 const api = "https://discord.com/api/v10";
 
@@ -15,6 +18,22 @@ async function deleteChannel(id: string, token: string) {
     // A retry may encounter a channel removed by an earlier partial attempt.
     if (!(error instanceof TRPCError && error.code === "NOT_FOUND")) throw error;
   }
+}
+
+function saveHubSettings(ctx: Context, guildId: string, before: VoiceHubSettings, after: VoiceHubSettings) {
+  return dashboardSettingsTransaction(ctx.prisma, async tx => {
+    const current = await tx.guild.findUnique({ where: { id: guildId } });
+    if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Guild not found" });
+    // A concurrent removal may have already cleared these same settings.
+    if (!current.hub && !current.hubChannel && !after.hub && !after.hubChannel) return current;
+    if (current.hub !== before.hub || current.hubChannel !== before.hubChannel) {
+      throw new TRPCError({ code: "CONFLICT", message: "Hub settings changed during this request. Refresh and try again." });
+    }
+
+    const updatedGuild = await tx.guild.update({ where: { id: guildId }, data: after });
+    await recordDashboardActivity(tx, ctx.session, guildId, { kind: 'VOICE_HUB', before, after });
+    return updatedGuild;
+  });
 }
 
 export const hubRouter = t.router({
@@ -44,8 +63,8 @@ export const hubRouter = t.router({
         hubChannel = await discordRequest<APIGuildChannel<any>>(`${api}/guilds/${guildId}/channels`,
           { method: "POST", headers, body: JSON.stringify({ name: "Join To Create", type: 2, parent_id: parent.id }) },
           "Creating hub voice channel");
-        const updatedGuild = await ctx.prisma.guild.update({
-          where: { id: guildId }, data: { hub: parent.id, hubChannel: hubChannel.id },
+        const updatedGuild = await saveHubSettings(ctx, guildId, guild, {
+          hub: parent.id, hubChannel: hubChannel.id
         });
         return { guild: updatedGuild };
       } catch (error) {
@@ -91,7 +110,7 @@ export const hubRouter = t.router({
       if (!guild.hub && !guild.hubChannel) return;
       if (guild.hubChannel) await deleteChannel(guild.hubChannel, token as string);
       if (guild.hub) await deleteChannel(guild.hub, token as string);
-      await ctx.prisma.guild.update({ where: { id: guildId }, data: { hub: null, hubChannel: null } });
+      await saveHubSettings(ctx, guildId, guild, { hub: null, hubChannel: null });
     }),
   getTempChannel: t.procedure
     .input(

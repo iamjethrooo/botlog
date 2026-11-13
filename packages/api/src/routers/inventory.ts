@@ -1,5 +1,6 @@
 import { t } from "../trpc";
 import { z } from "zod";
+import { economyInteger } from "../economy";
 
 export const inventoryRouter = t.router({
   getDisplayByUserId: t.procedure
@@ -61,7 +62,7 @@ export const inventoryRouter = t.router({
       z.object({
         userId: z.string(),
         itemId: z.number(),
-        amount: z.number(),
+        amount: economyInteger.nonnegative(),
       })
     )
     .mutation(async ({ ctx, input }) => {

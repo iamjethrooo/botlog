@@ -1,4 +1,5 @@
 const { requireEnv } = require('./runtime.cjs');
+const { checkMigrations, reportMigrationError } = require('./check-migrations.cjs');
 requireEnv(process.env, ['DATABASE_URL', 'NEXTAUTH_SECRET', 'NEXTAUTH_URL',
   'DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET', 'DISCORD_TOKEN']);
 const origin = new URL(process.env.NEXTAUTH_URL);
@@ -13,7 +14,10 @@ const hosts = new Set([origin.host, internal.host]);
 // Next 12's CLI does not drain HTTP requests on SIGTERM. Own only the listener;
 // Next still serves the existing production build, routes and API in one process.
 const app = next({ dev: false, dir: '/app/packages/dashboard' });
-app.prepare().then(() => {
+checkMigrations().catch(error => {
+  reportMigrationError(error);
+  throw error;
+}).then(() => app.prepare()).then(() => {
   const handle = app.getRequestHandler();
   const server = http.createServer((req, res) => {
     if (!hosts.has(req.headers.host)) { res.writeHead(403); res.end('Unexpected Host'); return; }

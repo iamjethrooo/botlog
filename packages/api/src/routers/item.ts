@@ -1,6 +1,6 @@
 import { t } from "../trpc";
 import { z } from "zod";
-import { consumeStock, economyError, economySetting, economyTransaction } from "../economy";
+import { consumeStock, economyError, economyInteger, economySetting, economyTransaction } from "../economy";
 
 export const itemRouter = t.router({
   purchase: t.procedure
@@ -106,8 +106,8 @@ export const itemRouter = t.router({
         name: z.string(),
         emoji: z.string(),
         description: z.string(),
-        buyPrice: z.number(),
-        stock: z.number(),
+        buyPrice: economyInteger.nonnegative(),
+        stock: economyInteger,
         stackable: z.boolean(),
         consumable: z.boolean(),
         roleGiven: z.string(),

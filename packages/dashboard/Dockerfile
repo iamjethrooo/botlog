@@ -32,6 +32,7 @@ WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
+COPY prisma/migrations ./prisma/migrations
 COPY docker ./docker
 USER node
 WORKDIR /app/packages/dashboard

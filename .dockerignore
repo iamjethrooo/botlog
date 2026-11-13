@@ -22,6 +22,8 @@
 **/*.pfx
 **/*.bak*
 **/*.sql*
+prisma/migrations/**
+!prisma/migrations/*/migration.sql
 **/*.dump*
 **/*.rdb
 **/*.aof*
