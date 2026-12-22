@@ -8,7 +8,7 @@ interface GuildSelectBoxProps {
 }
 
 const GuildSelectBox = ({ icon, name, owner, id }: GuildSelectBoxProps) => (
-  <Link href={`/dashboard/${id}`}>
+  <Link legacyBehavior href={`/dashboard/${id}`}>
     <a className="surface flex h-full flex-col p-5 transition-colors hover:border-indigo-300/60 hover:bg-[#1b1e30]">
       <div className="flex items-start justify-between gap-3">
         <div className="relative grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-indigo-300/15 text-xl font-bold text-indigo-200" aria-hidden="true">

@@ -1,0 +1,26 @@
+{
+  "environment": "development",
+  "release": {
+    "botEnvFile": "C:/private/botlog-development/bot.env",
+    "dashboardEnvFile": "C:/private/botlog-development/dashboard.env",
+    "botImage": "sha256:REPLACE_WITH_REVIEWED_BOT_IMAGE_ID",
+    "dashboardImage": "sha256:REPLACE_WITH_REVIEWED_DASHBOARD_IMAGE_ID",
+    "redisImage": "sha256:REPLACE_WITH_REVIEWED_REDIS_IMAGE_ID",
+    "inviteUrl": "https://discord.com/",
+    "database": {
+      "mode": "docker",
+      "image": "sha256:REPLACE_WITH_REVIEWED_POSTGRES_IMAGE_ID",
+      "major": 15,
+      "credentialsFile": "C:/private/botlog-development/postgres.env"
+    }
+  },
+  "backupDirectory": "C:/private/botlog-development/backups",
+  "rcloneConfigFile": "C:/private/botlog/rclone.conf",
+  "rcloneRemote": "botlog-crypt:",
+  "driveRemote": "botlog-drive:",
+  "minFreeBytes": 1073741824,
+  "archiveEstimateBytes": 104857600,
+  "backupHeartbeatFile": "C:/private/botlog-development/backup-heartbeat.txt",
+  "verifyHeartbeatFile": "C:/private/botlog-development/verify-heartbeat.txt",
+  "protectedBackups": []
+}

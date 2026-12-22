@@ -1,0 +1,30 @@
+// Test-only preload for an isolated Docker network. Never used by a release.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+assert.equal(process.env.BOTLOG_RELEASE_CHECK, 'synthetic-discord');
+assert.equal(new URL(process.env.DATABASE_URL).hostname, 'postgres');
+assert.equal(new URL(process.env.DATABASE_URL).pathname, '/release_fixture');
+assert.equal(process.env.DISCORD_CLIENT_ID, '923456789012345678');
+const originalFetch = globalThis.fetch;
+const guild = '323456789012345678';
+const owner = '123456789012345678';
+const staff = '223456789012345678';
+const role = '723456789012345678';
+const channel = '823456789012345678';
+globalThis.fetch = async (input, options = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url);
+  if (['dashboard', 'bot', '127.0.0.1'].includes(url.hostname)) return originalFetch(input, options);
+  assert.equal(url.hostname, 'discord.com', 'External network requests are forbidden');
+  const route = url.pathname.replace('/api/v10', '');
+  const authorization = new Headers(options.headers).get('authorization');
+  const state = JSON.parse(fs.readFileSync('/release-state/discord-state.json', 'utf8'));
+  let result;
+  if (route === '/users/@me/guilds') result = [{ id: guild, name: 'Release fixture', owner: authorization === 'Bearer release-owner-token', permissions: '0' }];
+  else if (route === '/users/@me') result = { id: authorization === 'Bearer release-owner-token' ? owner : staff, username: 'Release fixture' };
+  else if (route === `/guilds/${guild}/members/${owner}`) result = { roles: [] };
+  else if (route === `/guilds/${guild}/members/${staff}`) result = { roles: state.staffRole ? [role] : [] };
+  else if (route === `/guilds/${guild}/roles`) result = [{ id: role, name: 'Fixture staff', managed: false, permissions: '0' }];
+  else if (route === `/guilds/${guild}/channels`) result = [{ id: channel, guild_id: guild, type: 0, name: 'fixture' }];
+  else throw Error('Unlisted synthetic Discord endpoint');
+  return new Response(JSON.stringify(result), { status: 200, headers: { 'Content-Type': 'application/json' } });
+};

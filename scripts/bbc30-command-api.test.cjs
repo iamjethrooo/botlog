@@ -14,7 +14,7 @@ const overrides = [{id:'old-role',type:1,permission:true},{id:'user',type:2,perm
 function load(source, deps, globals={}) {
   const exports={};
   vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
-    {exports,...globals,require(id){if(Object.hasOwn(deps,id))return deps[id];throw Error('Forbidden import: '+id);}});
+    {exports,AbortSignal,...globals,require(id){if(Object.hasOwn(deps,id))return deps[id];throw Error('Forbidden import: '+id);}});
   return exports;
 }
 const source = file => fs.readFileSync(path.join(root,file),'utf8');
@@ -42,11 +42,12 @@ function fixture(options={}) {
     return response(options.detailStatus??200,{id:url.split('/').pop(),name:'play',code:10066});
   }}});
   const management=load(source('packages/api/src/commandManagement.ts'),{'@trpc/server':{TRPCError},'./discord':discord},{process:{env}});
-  const guildAccess=load(source('packages/api/src/guildAccess.ts'),{'@trpc/server':{TRPCError},'./discord':discord});
+  const guildAccess=load(source('packages/api/src/guildAccess.ts'),{'@trpc/server':{TRPCError},'./discord':discord},{AbortSignal});
   const permissions=load(source('packages/api/src/commandPermissions.ts'),{});
   const dashboardActivity=load(source('packages/api/src/dashboardActivity.ts'),{'@trpc/server':{TRPCError}});
+  const boundedArray=load(source('packages/api/src/boundedArray.ts'),{zod:require('zod')});
   const router=load(source('packages/api/src/routers/command.ts'),{'../trpc':{t:initTRPC.context().create()},zod:require('zod'),'@trpc/server':{TRPCError},
-    '../discord':discord,'../commandManagement':management,'../commandPermissions':permissions,'../guildAccess':guildAccess,
+    '../boundedArray':boundedArray,'../discord':discord,'../commandManagement':management,'../commandPermissions':permissions,'../guildAccess':guildAccess,
     '../dashboardActivity':dashboardActivity},{process:{env}}).commandRouter;
   const prisma={account:{findUnique:async q=>{accountQueries.push(q);return options.expired?null:{userId:'owner',access_token:'fixture-oauth'};}},
     guild:{findUnique:async()=>({disabledCommands:[]}),update:async args=>args},
@@ -78,10 +79,10 @@ test('management operations require a session and its linked Discord account',as
   for(const method of ['getCommandAndGuildChannels','getCommandPermissions','editCommandPermissions']) {
     const args={...input,permissions:[],type:'allow'};
     const anonymous=fixture({anonymous:true});
-    await assert.rejects(anonymous.caller[method](args),{code:'UNAUTHORIZED',message:'Not Authenticated'});
+    await assert.rejects(anonymous.caller[method](args),{code:'UNAUTHORIZED',message:'Your session is missing or has expired. Sign in with Discord again.'});
     assert.equal(anonymous.trace.length,0);assert.equal(anonymous.accountQueries.length,0);
     const expired=fixture({expired:true});
-    await assert.rejects(expired.caller[method](args),{code:'UNAUTHORIZED',message:'Discord login has expired'});
+    await assert.rejects(expired.caller[method](args),{code:'UNAUTHORIZED',message:'Your Discord login has expired. Sign in with Discord again.'});
     assert.equal(expired.trace.length,0);
     assert.deepEqual(plain(expired.accountQueries),[{
       where:{provider_providerAccountId:{provider:'discord',providerAccountId:'discord-owner'}},
@@ -129,7 +130,7 @@ test('permission read/write errors, invalid JSON and network failures stay error
     for(const operation of ['read','write']) {
       const f=fixture(operation==='read'?{permissionStatus:status,discordCode:10063}:{putStatus:status});
       await assert.rejects(operation==='read'?f.caller.getCommandPermissions(input):f.caller.editCommandPermissions({...input,type:'allow',permissions:[]}),
-        e=>e.code===code&&e.message.includes('Discord returned '+status));
+        e=>e.code===code&&e.message.startsWith(operation === 'read' ? 'Fetching command permissions:' : 'Updating command permissions:') && !e.message.includes('Discord returned '+status));
     }
   }
   for(const options of [{network:true},{invalidJSON:true}]) await assert.rejects(fixture(options).caller.getCommandPermissions(input),{code:'INTERNAL_SERVER_ERROR'});

@@ -10,7 +10,8 @@ export type VoiceHubSettings = { hub: string | null; hubChannel: string | null }
 type Change =
   | { kind: 'COMMAND_TOGGLE'; commandName: string; before: CommandToggle; after: CommandToggle }
   | { kind: 'COMMAND_PERMISSIONS'; commandName: string; before: RoleRules; after: RoleRules }
-  | { kind: 'VOICE_HUB'; before: VoiceHubSettings; after: VoiceHubSettings };
+  | { kind: 'VOICE_HUB'; before: VoiceHubSettings; after: VoiceHubSettings }
+  | { kind: 'WELCOME_SETTINGS' | 'ECONOMY_SETTINGS' | 'ITEM_CHANGE' | 'GIVEAWAY_CHANGE' | 'SCHEDULE_CHANGE' | 'RECOVERY_CHANGE' | 'COMMUNITY_CHANGE' | 'OPERATOR_SETTINGS'; before: Prisma.InputJsonObject; after: Prisma.InputJsonObject };
 
 export async function recordDashboardActivity(
   prisma: Pick<Prisma.TransactionClient, 'dashboardActivity'>,
@@ -20,7 +21,7 @@ export async function recordDashboardActivity(
 ) {
   const actor = session?.user;
   if (!actor?.discordId) {
-    throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Not Authenticated' });
+    throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Your session is missing or has expired. Sign in with Discord again.' });
   }
 
   await prisma.dashboardActivity.create({

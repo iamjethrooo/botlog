@@ -22,7 +22,7 @@ RUN npx --no-install prisma generate \
        DISCORD_CLIENT_ID=build-only DISCORD_CLIENT_SECRET=build-only \
        DATABASE_URL=postgresql://build:build@127.0.0.1:1/build \
        NEXT_PUBLIC_INVITE_URL=$NEXT_PUBLIC_INVITE_URL NEXT_TELEMETRY_DISABLED=1 \
-       npm run build --workspace dashboard -- --no-lint \
+       npm run build --workspace dashboard \
     && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:22-bookworm-slim AS runtime
@@ -37,3 +37,5 @@ COPY docker ./docker
 USER node
 WORKDIR /app/packages/dashboard
 CMD ["node", "/app/docker/dashboard-start.cjs"]
+
+COPY scripts/reconciliation.cjs /app/scripts/reconciliation.cjs

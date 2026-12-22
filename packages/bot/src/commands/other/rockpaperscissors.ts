@@ -2,8 +2,7 @@ import { ApplyOptions } from '@sapphire/decorators';
 import {
   ApplicationCommandRegistry,
   Command,
-  CommandOptions,
-  RegisterBehavior
+  CommandOptions
 } from '@sapphire/framework';
 import { ApplicationCommandOptionType, ChatInputCommandInteraction, EmbedBuilder, GuildMember } from 'discord.js';
 
@@ -47,9 +46,6 @@ export class RockPaperScissorsCommand extends Command {
             ]
           }
         ]
-      },
-      {
-        behaviorWhenNotIdentical: RegisterBehavior.Overwrite
       }
     );
   }

@@ -1,9 +1,17 @@
-import { t } from "../trpc";
+import { botProcedure, t } from "../trpc";
 import { z } from "zod";
 import { economyInteger } from "../economy";
 
 export const inventoryRouter = t.router({
-  getDisplayByUserId: t.procedure
+  getPageByUserId: botProcedure.input(z.object({ userId: z.string(), page: z.number().int().min(0).max(100000).default(0) }))
+    .query(async ({ ctx, input }) => {
+      const rows = await ctx.prisma.inventory.findMany({ where: { userDiscordId: input.userId },
+        orderBy: { itemId: 'asc' }, skip: input.page * 10, take: 11,
+        select: { itemId: true, amount: true, item: { select: { name: true, emoji: true } } },
+      });
+      return { inventory: rows.slice(0, 10), hasMore: rows.length > 10 };
+    }),
+  getDisplayByUserId: botProcedure
     .input(z.object({ userId: z.string() }))
     .query(async ({ ctx, input }) => {
       const inventory = await ctx.prisma.inventory.findMany({
@@ -16,12 +24,12 @@ export const inventoryRouter = t.router({
       });
       return { inventory };
     }),
-  getAll: t.procedure.query(async ({ ctx }) => {
+  getAll: botProcedure.query(async ({ ctx }) => {
     const all = await ctx.prisma.inventory.findMany();
 
     return { all: all.map(withLegacyUserId) };
   }),
-  getByUserId: t.procedure
+  getByUserId: botProcedure
     .input(
       z.object({
         userId: z.string(),
@@ -38,7 +46,7 @@ export const inventoryRouter = t.router({
 
       return { inventory: inventory.map(withLegacyUserId) };
     }),
-  incrementUserItemAmount: t.procedure
+  incrementUserItemAmount: botProcedure
     .input(
       z.object({
         userId: z.string(),
@@ -57,7 +65,7 @@ export const inventoryRouter = t.router({
 
       return { item: withLegacyUserId(item) };
     }),
-  create: t.procedure
+  create: botProcedure
     .input(
       z.object({
         userId: z.string(),
@@ -78,7 +86,7 @@ export const inventoryRouter = t.router({
 
       return { inventory: withLegacyUserId(inventory) };
     }),
-  delete: t.procedure
+  delete: botProcedure
     .input(
       z.object({
         userId: z.string(),

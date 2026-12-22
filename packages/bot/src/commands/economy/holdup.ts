@@ -1,311 +1,99 @@
-import { setInterval, clearInterval } from '../../lib/lifecycle';
-import { ApplyOptions } from "@sapphire/decorators";
-import {
-  ApplicationCommandRegistry,
-  Args,
-  Command,
-  CommandOptions,
-  container,
-} from "@sapphire/framework";
-import { CommandInteraction, Message, EmbedBuilder, TextChannel } from "discord.js";
-import { trpcNode } from "../../trpc";
-// import { trpcNode } from "../../trpc";
+import { ApplyOptions } from '@sapphire/decorators';
+import { Command, container, type ApplicationCommandRegistry, type Args, type CommandOptions } from '@sapphire/framework';
+import type { ChatInputCommandInteraction, Guild, Message } from 'discord.js';
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
+import { GameLobby, GameLobbyError, findGameLobby, gameActionError, gameLines, gameResult, requireGameMember, unconfirmedGame } from '../../lib/gameLobby';
+import { trpcNode } from '../../trpc';
 
-async function startHoldup(client, message, embed, redColor) {
-  // Check if user is initiator
-  if (message.member!.id == client.holdupLeader) {
-    client.holdupIsOngoing = true;
-  } else {
-    embed
-      .setAuthor({
-        name: `${message.author.username}`,
-        iconURL: message.author.displayAvatarURL(),
-      })
-      .setDescription(
-        `❌ Only <@${client.holdupLeader}> can start the holdup before 10 minutes is up.`
-      )
-      .setColor(`#${redColor}`)
-      .setFooter(null);
-    await message.channel.send({ embeds: [embed] });
-  }
+async function eligible(guild: Guild, userId: string, channelId: string) {
+  await requireGameMember(guild, userId, channelId);
+  const [history, cooldown] = await Promise.all([
+    trpcNode.holdupLog.getLastHoldup.query({ suspectId: userId }), trpcNode.setting.getByKey.mutate({ key: 'holdupCooldown' }),
+  ]);
+  const availableAt = Number(history.lastHoldup?.timestamp) + Number(cooldown) * 1000;
+  if (Date.now() < availableAt) throw new GameLobbyError(`You can attempt another holdup <t:${Math.ceil(availableAt / 1000)}:R>.`);
 }
 
-async function joinHoldup(client, message, embed, greenColor, redColor) {
-
-  if (client.holdupMembers.includes(message.member!.id)) {
-    embed
-      .setAuthor({
-        name: `${message.author.username}`,
-        iconURL: message.author.displayAvatarURL(),
-      })
-      .setDescription(`❌ You have already joined the holdup.`)
-      .setColor(`#${redColor}`)
-      .setFooter(null);
-    await message.channel.send({ embeds: [embed] });
-  } else if (message.member!.id == client.holdupVictim) {
-    embed
-      .setAuthor({
-        name: `${message.author.username}`,
-        iconURL: message.author.displayAvatarURL(),
-      })
-      .setDescription(`❌ You can't participate in a holdup against yourself.`)
-      .setColor(`#${redColor}`)
-      .setFooter(null);
-    await message.channel.send({ embeds: [embed] });
+async function startHoldup(lobby: GameLobby, victimId: string, coinEmoji: string) {
+  if (!lobby.begin()) return;
+  // Keep the existing shop/health signal tied to this waiting lobby only.
+  const { client } = container;
+  if (client.intervals.holdup === lobby.timer) { delete client.intervals.holdup; client.holdupVictim = ''; }
+  const playerIds = lobby.playerIds;
+  try { await lobby.edit(gameResult('💰 Holdup', 'Making a move…')); }
+  catch { lobby.close(); throw new GameLobbyError('Botlog could not update the game message, so the game could not proceed. No coins were moved.'); }
+  let result;
+  try {
+    result = await trpcNode.economyGame.settleHoldup.mutate({ eventId: lobby.id, guildId: lobby.guild.id, leaderId: lobby.leaderId, victimId, playerIds });
+  } catch {
+    await unconfirmedGame(lobby);
+    return;
   }
-  else {
-    // Check member count
-    embed
-      .setAuthor({
-        name: `${message.author.username}`,
-        iconURL: message.author.displayAvatarURL(),
-      })
-      .setDescription(`✅ You joined the holdup.`)
-      .setColor(`#${greenColor}`)
-      .setFooter(null);
-    await message.channel.send({ embeds: [embed] });
-    client.holdupMembers.push(message.member!.id);
-  }
+  const outcome = result.success
+    ? `A total of ${coinEmoji}${result.total} was stolen from <@${victimId}>.`
+    : `The holdup failed. The crew paid <@${victimId}> ${coinEmoji}${result.total} in penalties.`;
+  const changes = result.shares.map(({ id, amount }) => `<@${id}> ${result.success ? 'gained' : 'lost'} ${coinEmoji}${amount}.`);
+  try { await lobby.finish(gameResult('💰 Holdup Results', `${outcome}\n\n${gameLines(changes, 3600)}`, result.success)); }
+  catch { console.error('Recorded holdup result could not be displayed.'); }
 }
 
-@ApplyOptions<CommandOptions>({
-  name: "holdup",
-  description: "Pull a holdup.",
-  preconditions: ["inBotChannel", "isNotInmate"],
-})
+@ApplyOptions<CommandOptions>({ name: 'holdup', description: 'Organize a holdup.', preconditions: ['inBotChannel', 'isNotInmate'] })
 export class HoldupCommand extends Command {
-  public override async chatInputRun(interaction: CommandInteraction) { }
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source,
+      interaction.options.getString('action') === 'create' ? '' : interaction.options.getString('action') ?? ''), { silentSuccess: true });
+  }
 
   public override async messageRun(message: Message, args: Args) {
-    const { client } = container;
-    let argument = await args.pick("string").catch(() => "");
+    return this.execute(messageContext(message), await args.pick('string').catch(() => ''));
+  }
 
-    const holdupWaitingTime = await trpcNode.setting.getByKey.mutate({
-      key: "holdupWaitingTime",
-    });
-    const holdupMaxMembers = await trpcNode.setting.getByKey.mutate({
-      key: "holdupMaxMembers",
-    });
-    const holdupAdditionalRate = await trpcNode.setting.getByKey.mutate({
-      key: "holdupAdditionalRate",
-    });
-    const holdupBaseRate = await trpcNode.setting.getByKey.mutate({
-      key: "holdupBaseRate",
-    });
-    const holdupAdditionalChance = await trpcNode.setting.getByKey.mutate({
-      key: "holdupAdditionalChance",
-    });
-    const holdupBaseChance = await trpcNode.setting.getByKey.mutate({
-      key: "holdupBaseChance",
-    });
-    const holdupCooldown = Number(
-      await trpcNode.setting.getByKey.mutate({
-        key: "holdupCooldown",
-      })
-    );
-    const greenColor = await trpcNode.setting.getByKey.mutate({
-      key: "greenColor",
-    });
-    const redColor = await trpcNode.setting.getByKey.mutate({
-      key: "redColor",
-    });
-    const coinEmoji = await trpcNode.setting.getByKey.mutate({
-      key: "coinEmoji",
-    });
-
-    let holdupRate = Number(holdupBaseRate);
-    let chance = Number(holdupBaseChance);
-    let success;
-
-    const embed = new EmbedBuilder().setAuthor({
-      name: `${message.author.username}`,
-      iconURL: message.author.displayAvatarURL(),
-    });
-
+  private async execute(source: CommandContext, argument: string) {
+    if (!source.guild || source.guildId !== process.env.GUILD_ID) return source.reply("These games are only available in the bot's main server.");
+    argument = argument.toLowerCase();
+    const guild = source.guild;
     try {
-      let lastHoldup = await trpcNode.holdupLog.getLastHoldup.query({
-        suspectId: message.member!.id,
-      })
-
-      let lastHoldupDate = Number(lastHoldup.lastHoldup?.timestamp);
-      let tooSoon = (Date.now() - lastHoldupDate) / 1000 < holdupCooldown;
-
-      if (tooSoon) {
-        embed.setDescription(
-          `⏲️ Too soon. You can attempt another holdup <t:${Math.round(lastHoldupDate / 1000) + holdupCooldown
-          }:R>`
-        );
-        embed.setColor(`#${redColor}`);
-
-        return await (message.channel as TextChannel).send({ embeds: [embed] });
+      const existing = findGameLobby('holdup', guild.id);
+      if (existing) {
+        if (argument === 'join' || argument === 'start') return await existing.act(argument, source.author.id);
+        return source.reply(`A holdup lobby is already active.${existing.url ? ' ' + existing.url : ''}`);
       }
-      // If no holdup is ongoing, start a new holdup
-      let noOngoingHoldup = !client.intervals["holdup"];
-      if (noOngoingHoldup) {
-        let hasNoMention = message.mentions.users.size < 1;
-        if (hasNoMention) return;
-
-        let victimId = message.mentions.users!.first()!.id;
-
-        if (victimId == message.member!.id) return;
-
-        client.holdupVictim = victimId;
-        let lastTimeVictimWasHeldup = await trpcNode.holdupLog.getLastTimeHeldup.query({
-          victimId: victimId
-        });
-
-        let holdupProtectionWindow = 12 * 60 * 60 * 1000; // 6 hours
-        if (lastTimeVictimWasHeldup.lastTimeHeldup) {
-          let msSinceLastSuccessfulRobAgainstVictim = Date.now() - lastTimeVictimWasHeldup.lastTimeHeldup!.timestamp.getTime();
-          if (msSinceLastSuccessfulRobAgainstVictim < holdupProtectionWindow) {
-
-            embed.setDescription(
-              `❌ <@${victimId}> was held up recently. Try again <t:${Math.floor((lastTimeVictimWasHeldup.lastTimeHeldup!.timestamp.getTime() + holdupProtectionWindow) / 1000)}:R>`
-            );
-            embed.setColor(`#${redColor}`);
-            await (message.channel as TextChannel).send({ embeds: [embed] });
+      if (['join', 'start'].includes(argument)) return source.reply('There is no active holdup lobby. Create one with a target first.');
+      await eligible(guild, source.author.id, source.channelId);
+      const victimId = source.mentions.users.first()?.id;
+      if (!victimId || victimId === source.author.id) throw new GameLobbyError('Choose another member to target.');
+      const { lastTimeHeldup } = await trpcNode.holdupLog.getLastTimeHeldup.query({ victimId });
+      const protectedUntil = Number(lastTimeHeldup?.timestamp) + 12 * 60 * 60 * 1000;
+      if (Date.now() < protectedUntil) throw new GameLobbyError(`This member was held up recently. Try again <t:${Math.ceil(protectedUntil / 1000)}:R>.`);
+      const [wait, max, coinEmoji] = await Promise.all(['holdupWaitingTime', 'holdupMaxMembers', 'coinEmoji'].map(key => trpcNode.setting.getByKey.mutate({ key })));
+      const { client } = container;
+      const lobby: GameLobby = new GameLobby({ id: source.id, kind: 'holdup', guild, channelId: source.channelId, leaderId: source.author.id,
+        waitSeconds: Number(wait), maxPlayers: Number(max), victimId,
+        action: async (action, userId) => {
+          await eligible(guild, userId, source.channelId);
+          if (action === 'start') {
+            if (userId !== lobby.leaderId) throw new GameLobbyError('Only the host can start early.');
+            await startHoldup(lobby, victimId, String(coinEmoji));
             return;
           }
-        }
-        // The awaits above mean `noOngoingHoldup` may be stale by now;
-        // another holdup could have claimed the slot in the meantime.
-        if (client.intervals["holdup"]) return;
-
-        // Reset variables
-        client.holdupLeader = "";
-        client.holdupMembers = [];
-        client.holdupIsOngoing = false;
-
-        // Check for holdup cooldown
-        // Start holdup
-        client.timestamps["holdup"] = Date.now().toString();
-        client.holdupMembers.push(message.member!.id);
-        client.holdupLeader = message.member!.id;
-
-        // Claim the slot synchronously: an await before this assignment
-        // lets a second `holdup` through and orphans one of the intervals.
-        const holdupInterval: NodeJS.Timeout = setInterval(async () => {
-          if (
-            client.holdupIsOngoing ||
-            (Date.now() - Number(client.timestamps["holdup"])) / 1000 >
-            Number(holdupWaitingTime) ||
-            client.holdupMembers.length >= Number(holdupMaxMembers)
-          ) {
-            client.holdupIsOngoing = false;
-            // Reset variables
-            clearInterval(holdupInterval);
-            delete client.intervals["holdup"];
-            delete client.timestamps["holdup"];
-            // Start holdup
-            holdupRate +=
-              Number(holdupAdditionalRate) * (client.holdupMembers.length - 1);
-            chance +=
-              Number(holdupAdditionalChance) * (client.holdupMembers.length - 1);
-
-            success = Math.random() <= chance;
-
-            let victim = await trpcNode.user.getUserById.query({
-              id: victimId,
-            });
-            let victimCash = victim.user!.cash;
-            let robAmount = Math.round(victimCash * holdupRate);
-            // let robAmount = client.holdupMembers.length * 1000;
-            let splitAmount = 0;
-            if (success) {
-              embed
-                .setDescription(`✅ The holdup was a success!`)
-                .setColor(`#${greenColor}`)
-                .setFooter(null);
-              await (message.channel as TextChannel).send({ embeds: [embed] });
-              let splitMessage = ``;
-              splitAmount = Math.round(
-                robAmount / client.holdupMembers.length
-              );
-              client.holdupMembers.forEach(async (member) => {
-                splitMessage += `<@${member}> got ${coinEmoji}${splitAmount}\n`;
-                await trpcNode.user.addCash.mutate({
-                  id: String(member),
-                  cash: splitAmount,
-                });
-              });
-              await trpcNode.user.subtractCash.mutate({
-                id: victimId,
-                cash: robAmount,
-              });
-              embed
-                .setAuthor(null)
-                .setTitle(`Holdup Results`)
-                .setDescription(
-                  `A total of ${coinEmoji}${robAmount} was stolen from <@${victimId}>.\n\n${splitMessage}`
-                );
-              await (message.channel as TextChannel).send({ embeds: [embed] });
-            } else {
-              embed
-                .setDescription(`❌ The holdup failed.`)
-                .setColor(`#${redColor}`)
-                .setFooter(null);
-              await (message.channel as TextChannel).send({ embeds: [embed] });
-              let splitMessage = ``;
-              let totalPenalty = 0;
-
-              for (const member of client.holdupMembers) {
-                try {
-                  const suspect = await trpcNode.user.getUserById.query({
-                    id: String(member),
-                  });
-                  const suspectCash = suspect.user!.cash;
-                  const penalty = Math.round(suspectCash * holdupRate);
-                  totalPenalty += penalty;
-                  splitMessage += `<@${member}> lost ${coinEmoji}${penalty}\n`;
-                } catch (err) {
-                  console.error(`Failed to process member ${member}:`, err);
-                }
-              }
-
-              embed
-                .setAuthor(null)
-                .setTitle(`Holdup Results`)
-                .setDescription(
-                  `${splitMessage}`
-                );
-              await (message.channel as TextChannel).send({ embeds: [embed] });
-              await trpcNode.user.addCash.mutate({
-                id: victimId,
-                cash: totalPenalty,
-              });
-            }
-            await trpcNode.holdupLog.create.mutate({
-              leaderId: String(client.holdupLeader),
-              victimId,
-              participants: client.holdupMembers.map(s => s.toString()),
-              success,
-              totalLoot: splitAmount,
-            });
-          }
-        }, 1000);
-        client.intervals["holdup"] = holdupInterval;
-
-        embed
-          .setDescription(
-            `A holdup is starting against <@${victimId}>!\n\nTo start the holdup, use the command \`bbc holdup start\`.\nTo join the holdup, use the command \`bbc holdup join\`.`
-          )
-          .setAuthor({
-            name: `${message.author.username}`,
-            iconURL: message.author.displayAvatarURL(),
-          })
-          .setColor(message.member!.displayHexColor)
-          .setFooter({ text: "Time remaining: 5 minutes or 5 members" });
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-        return;
+          if (userId === victimId) throw new GameLobbyError('You cannot join a holdup against yourself.');
+          lobby.addPlayer(userId);
+          if (lobby.full) await startHoldup(lobby, victimId, String(coinEmoji));
+          else await lobby.refresh();
+        },
+        deadline: () => startHoldup(lobby, victimId, String(coinEmoji)),
+        closed: () => { if (client.intervals.holdup === lobby.timer) { delete client.intervals.holdup; client.holdupVictim = ''; } },
+      });
+      const publishing = lobby.publish(payload => source.send(payload));
+      client.intervals.holdup = lobby.timer!;
+      client.holdupVictim = victimId;
+      try { await publishing; }
+      catch (error) {
+        if (client.intervals.holdup === lobby.timer) { delete client.intervals.holdup; client.holdupVictim = ''; }
+        throw error;
       }
-      if (argument.toLocaleLowerCase() == "join") {
-        joinHoldup(client, message, embed, greenColor, redColor);
-      } else if (argument.toLocaleLowerCase() == "start") {
-        startHoldup(client, message, embed, redColor);
-      }
-    } catch (error) {
-      console.log(error);
-    }
+      if (lobby.full) await startHoldup(lobby, victimId, String(coinEmoji));
+    } catch (error) { return source.reply(gameActionError(error)); }
     return;
   }
 
@@ -315,6 +103,33 @@ export class HoldupCommand extends Command {
     registery.registerChatInputCommand({
       name: this.name,
       description: this.description,
+      options: [
+        {
+          "type": 3,
+          "name": "action",
+          "description": "Create, join, or start a holdup.",
+          "required": false,
+          "choices": [
+            {
+              "name": "create",
+              "value": "create"
+            },
+            {
+              "name": "join",
+              "value": "join"
+            },
+            {
+              "name": "start",
+              "value": "start"
+            }
+          ]
+        },
+        {
+          "type": 6,
+          "name": "victim",
+          "description": "Member to target when creating a holdup."
+        }
+      ],
     });
   }
 }

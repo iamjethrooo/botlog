@@ -1,0 +1,13 @@
+[Unit]
+Description=Botlog isolated Google Drive restore verification
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=botlog-backup
+WorkingDirectory=/opt/botlog
+ExecStart=/usr/bin/node /opt/botlog/scripts/database.cjs verify /etc/botlog/database-production.json production
+TimeoutStartSec=25min
+UMask=0077

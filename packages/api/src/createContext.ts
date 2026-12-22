@@ -5,9 +5,11 @@ import type { Session } from 'next-auth';
 import { unstable_getServerSession as getServerSession } from 'next-auth';
 import { authOptions as nextAuthOptions } from '../../dashboard/src/pages/api/auth/[...nextauth]';
 import { prisma } from './db/client';
+import { isBotRequest } from './botAuth';
 
 type CreateContextOptions = {
   session: Session | null;
+  botAuthenticated?: boolean;
 };
 
 /** Use this helper for:
@@ -17,6 +19,7 @@ type CreateContextOptions = {
 export const createContextInner = async (opts: CreateContextOptions) => {
   return {
     session: opts.session,
+    botAuthenticated: opts.botAuthenticated === true,
     prisma
   };
 };
@@ -28,6 +31,9 @@ export const createContextInner = async (opts: CreateContextOptions) => {
 export const createContext = async (
   opts: trpcNext.CreateNextContextOptions
 ) => {
+  if (isBotRequest(opts.req.headers.authorization, process.env.BOT_API_SECRET)) {
+    return createContextInner({ session: null, botAuthenticated: true });
+  }
   const session = await getServerSession(opts.req, opts.res, nextAuthOptions);
 
   return await createContextInner({

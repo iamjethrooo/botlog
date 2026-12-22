@@ -51,12 +51,6 @@ model User {
   items             Inventory[]
   timeOffset        Int?
   failedRobAttempts Int           @default(0)
-  lastMessageDate   String        @default("0")
-  lastRobDate       String        @default("0")
-  lastHeistDate     String        @default("0")
-  lastCoinFlipDate  String        @default("0")
-  lastBodyguardDate String        @default("0")
-  jailTime          String        @default("0")
   lastMessageRewardAt DateTime?   @db.Timestamptz(3)
   lastRobAt         DateTime?     @db.Timestamptz(3)
   lastHeistAt       DateTime?     @db.Timestamptz(3)
@@ -102,6 +96,14 @@ enum DashboardActivityKind {
   COMMAND_TOGGLE
   COMMAND_PERMISSIONS
   VOICE_HUB
+  WELCOME_SETTINGS
+  ECONOMY_SETTINGS
+  ITEM_CHANGE
+  GIVEAWAY_CHANGE
+  SCHEDULE_CHANGE
+  RECOVERY_CHANGE
+  COMMUNITY_CHANGE
+  OPERATOR_SETTINGS
 }
 
 model DashboardActivity {
@@ -139,6 +141,8 @@ model TempChannel {
   guildId        String
   guild          Guild  @relation(fields: [guildId], references: [id], onDelete: Cascade)
   ownerDiscordId String @map("ownerId")
+  previousOwnerDiscordId String?
+  ownershipPending Boolean @default(false)
 
   @@unique([guildId, ownerDiscordId])
 }
@@ -149,7 +153,6 @@ model Reminder {
   repeat      String?
   event       String
   description String?
-  dateTime    String
   scheduledAt DateTime? @db.Timestamptz(3)
   userDiscordId String @map("userId")
   user        User     @relation(fields: [userDiscordId], references: [discordId], onDelete: Restrict)
@@ -170,7 +173,25 @@ model Item {
   buyPrice          Int
   stock             Int       @default(0)
   holders           Inventory[]
+  colorRoleClaims   ColorRoleClaim[]
   roleGiven         String?
+}
+
+model ColorRoleClaim {
+  id              String   @id
+  guildId         String
+  userDiscordId   String
+  roleId          String
+  voucherRoleId   String?
+  itemId          Int?
+  item            Item?    @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  expiresAt       DateTime @db.Timestamptz(3)
+  deliveryStarted Boolean  @default(false)
+  delivered       Boolean  @default(false)
+
+  @@unique([guildId, userDiscordId])
+  @@index([guildId, delivered, expiresAt])
+  @@index([itemId])
 }
 
 model Inventory {
@@ -208,9 +229,6 @@ model Giveaway {
   prize         String
   numOfWinners  Int @default(1)
   maxEntriesPerUser Int @default(1) @map("numOfEntries")
-  entryFee      String @default("0")
-  endsAt        String @default("0")
-  dateStarted   String
   startedAt     DateTime? @db.Timestamptz(3)
   endsAtTimestamp DateTime? @db.Timestamptz(3)
   entryFeeCoins Int?
@@ -227,6 +245,21 @@ model GiveawayEntry {
   giveaway    Giveaway @relation(fields: [giveawayId], references: [giveawayId], onDelete: Restrict)
 
   @@index([giveawayId, userDiscordId])
+}
+
+model GiveawayRequest {
+  id             String   @id @default(cuid())
+  guildId        String
+  action         String
+  payload        Json
+  status         String   @default("PENDING")
+  messageId      String?
+  winners        String[] @default([])
+  error          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status, createdAt])
 }
 
 model RobLog {
@@ -262,7 +295,340 @@ model EconomyOperation {
   kind          String
   userDiscordId String
   result        Json
+  compressedResult Bytes?
+  resultCompactedAt DateTime? @db.Timestamptz(3)
   createdAt     DateTime @default(now())
 
   @@id([kind, eventId])
+  @@index([userDiscordId, createdAt])
+  @@index([userDiscordId, kind, createdAt])
+  @@index([resultCompactedAt, createdAt])
+}
+
+/// Written by the database trigger so legacy and direct balance changes are recorded too.
+model WalletEntry {
+  id             BigInt   @id @default(autoincrement())
+  userDiscordId  String
+  guildId        String?
+  delta          BigInt
+  balance        Int
+  kind           String
+  eventId        String?
+  actorDiscordId String?
+  opening        Boolean  @default(false)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([userDiscordId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([guildId, createdAt])
+  @@index([userDiscordId, kind, eventId, guildId])
+}
+
+model EconomyFlow {
+  id          BigInt   @id @default(autoincrement())
+  guildId     String
+  kind        String
+  supplyDelta BigInt
+  bankDelta   BigInt
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([guildId, createdAt])
+}
+
+model ScheduledPost {
+  id                String   @id @default(cuid())
+  ownerDiscordId    String
+  guildId           String?
+  channelId         String?
+  kind              String
+  title             String
+  content           String
+  timeZone          String   @default("Asia/Manila")
+  nextAt            DateTime @db.Timestamptz(3)
+  repeatMinutes     Int?
+  enabled           Boolean  @default(true)
+  legacyReminderId  Int?     @unique
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deliveries        ScheduledDelivery[]
+
+  @@index([enabled, nextAt])
+  @@index([ownerDiscordId, createdAt])
+  @@index([guildId, createdAt])
+}
+
+model ScheduledDelivery {
+  id              String   @id @default(cuid())
+  scheduleId      String
+  schedule        ScheduledPost @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  occurrenceAt    DateTime @db.Timestamptz(3)
+  status          String   @default("PENDING")
+  messageId       String?
+  error           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([scheduleId, occurrenceAt])
+  @@index([status, updatedAt])
+}
+
+model RecoveryAction {
+  id              String   @id
+  guildId         String
+  userDiscordId   String
+  kind            String
+  status          String   @default("PENDING")
+  roleId          String?
+  channelId       String?
+  messageId       String?
+  sourceMessageId String?
+  sourceChannelId String?
+  amount          Int      @default(0)
+  note            String?
+  expiresAt       DateTime? @db.Timestamptz(3)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([guildId, status, updatedAt])
+}
+
+model ServerRules {
+  guildId                   String @id
+  restrictCommands          Boolean @default(false)
+  commandChannelIds         String[] @default([])
+  rewardExcludedChannelIds  String[] @default([])
+  mediaOnlyChannelIds       String[] @default([])
+  mediaDiscussionChannelId  String?
+}
+
+model StaffGrant {
+  guildId    String
+  roleId     String
+  capability String
+
+  @@id([guildId, roleId, capability])
+}
+
+model WorkerRun {
+  guildId       String
+  name          String
+  startedAt     DateTime? @db.Timestamptz(3)
+  succeededAt   DateTime? @db.Timestamptz(3)
+  failedAt      DateTime? @db.Timestamptz(3)
+  running       Boolean @default(false)
+
+  @@id([guildId, name])
+}
+
+model CommunityEvent {
+  id             String @id
+  guildId        String
+  title          String
+  description    String
+  startsAt       DateTime @db.Timestamptz(3)
+  capacity       Int @default(0)
+  cancelled      Boolean @default(false)
+  announcementId String?
+  reminderChannelId String?
+  reminderMinutes Int @default(60)
+  createdAt      DateTime @default(now())
+  rsvps          EventRsvp[]
+
+  @@index([guildId, startsAt, id])
+}
+
+model EventRsvp {
+  eventId       String
+  event         CommunityEvent @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  userDiscordId String
+  response      String
+  remindMe      Boolean @default(false)
+  attendedAt    DateTime? @db.Timestamptz(3)
+  wrappedTracked Boolean @default(false)
+  updatedAt     DateTime @updatedAt
+
+  @@id([eventId, userDiscordId])
+  @@index([userDiscordId, attendedAt])
+}
+
+model Quest {
+  id          String @id
+  guildId     String
+  title       String
+  description String
+  metric      String
+  target      Int
+  reward      Int @default(0)
+  maxClaims   Int @default(100)
+  enabled     Boolean @default(true)
+  startsAt    DateTime @default(now()) @db.Timestamptz(3)
+  endsAt      DateTime? @db.Timestamptz(3)
+  claims      QuestClaim[]
+
+  @@index([guildId, startsAt, id])
+}
+
+model QuestClaim {
+  questId       String
+  quest         Quest @relation(fields: [questId], references: [id], onDelete: Restrict)
+  userDiscordId String
+  title         String
+  reward        Int
+  claimedAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([questId, userDiscordId])
+  @@index([userDiscordId, claimedAt])
+}
+
+model ItemPurchase {
+  id            BigInt @id @default(autoincrement())
+  guildId       String
+  userDiscordId String
+  itemId        Int
+  itemName      String
+  paid          Int
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([guildId, createdAt])
+}
+
+model EconomyPolicy {
+  guildId          String @id
+  streakEnabled    Boolean @default(false)
+  streakBonus      Int @default(0)
+  streakLimit      Int @default(7)
+  dailyRewardCap   Int @default(2147483647)
+}
+
+model DailyStreak {
+  userDiscordId String @id
+  lastDay       String
+  days          Int
+}
+
+model CommunityGoal {
+  id            String   @id @default(cuid())
+  guildId       String
+  title         String
+  description   String
+  target        Int
+  contributed   Int      @default(0)
+  enabled       Boolean  @default(true)
+  achievedAt    DateTime?
+  wrappedTracked Boolean @default(false)
+  createdAt     DateTime @default(now())
+
+  @@index([guildId, createdAt])
+}
+
+model OperatorSettings {
+  guildId       String @id
+  alertChannelId String?
+  alertsEnabled Boolean @default(false)
+}
+
+/// Immutable retirement snapshot. No application route writes or serves this archive.
+model LegacyDateArchive {
+  entity      String
+  recordId    String
+  legacy      Json
+  typed       Json
+  archivedAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([entity, recordId])
+}
+
+/// Transactional facts awaiting lossless compaction. Empty guild means unattributed/global.
+model WrappedEvent {
+  id            BigInt   @id @default(autoincrement())
+  source        String
+  sourceId      String
+  guildId       String   @default("")
+  userDiscordId String?
+  kind          String
+  happenedAt    DateTime @db.Timestamptz(3)
+  recordedAt    DateTime @default(now()) @db.Timestamptz(3)
+  details       Json
+
+  @@unique([source, sourceId])
+  @@index([recordedAt, id])
+  @@index([guildId, happenedAt])
+}
+
+/// Versioned gzip archives contain the exact compacted WrappedEvent rows.
+model WrappedArchive {
+  id         String   @id
+  version    Int
+  eventCount Int
+  minAt      DateTime @db.Timestamptz(3)
+  maxAt      DateTime @db.Timestamptz(3)
+  payload    Bytes
+  sha256     String
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([minAt, maxAt])
+}
+
+/// Daily UTC+8 buckets. Empty user identifies server totals, not an individual.
+model WrappedDaily {
+  guildId       String
+  userDiscordId String
+  day           String
+  metric        String
+  dimension     String
+  totals        Json
+
+  @@id([guildId, userDiscordId, day, metric, dimension])
+}
+
+/// Ordered wallet observations; amounts inside state use decimal strings.
+model WrappedBalanceYear {
+  userDiscordId String
+  year          Int
+  state         Json
+
+  @@id([userDiscordId, year])
+}
+
+model WrappedCoverage {
+  key       String   @id
+  startedAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+/// One immutable starting snapshot for all known wallet identities.
+model WalletBaselineCapture {
+  key              String   @id
+  capturedAt       DateTime @db.Timestamptz(3)
+  snapshot         String
+  walletCount      BigInt
+  activeWallets    BigInt
+  ledgerEntries    BigInt
+  wallets          WalletBaseline[]
+  checks           WalletReconciliationRun[]
+}
+
+model WalletBaseline {
+  userDiscordId String @id
+  captureKey    String @default("v1")
+  capture       WalletBaselineCapture @relation(fields: [captureKey], references: [key], onDelete: Restrict)
+  balance       Int
+  ledgerDelta   Decimal @db.Decimal(65, 0)
+  ledgerEntries BigInt
+  active        Boolean
+}
+
+/// Optional operator evidence. Checks do not write this table unless requested.
+model WalletReconciliationRun {
+  id               String @id
+  captureKey       String @default("v1")
+  capture          WalletBaselineCapture @relation(fields: [captureKey], references: [key], onDelete: Restrict)
+  checkedAt        DateTime @db.Timestamptz(3)
+  snapshot         String
+  userDiscordId    String?
+  checkedWallets   BigInt
+  activeWallets    BigInt
+  mismatchCount    BigInt
+  differences      Json
+  truncated        Boolean
+
+  @@index([checkedAt])
 }

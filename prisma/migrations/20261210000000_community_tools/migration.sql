@@ -1,0 +1,68 @@
+ALTER TABLE "RecoveryAction" ADD COLUMN "expiresAt" TIMESTAMPTZ(3);
+
+CREATE TABLE "ServerRules" (
+  "guildId" TEXT PRIMARY KEY,
+  "restrictCommands" BOOLEAN NOT NULL DEFAULT false,
+  "commandChannelIds" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  "rewardExcludedChannelIds" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  "mediaOnlyChannelIds" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  "mediaDiscussionChannelId" TEXT
+);
+-- Preserve the existing community's rules while making them editable.
+INSERT INTO "ServerRules" VALUES (
+  '669190303353143306', true,
+  ARRAY['1064926572680847490','794833126270566411','794833143113973760','738754900992721028','993892178893996032','796684897594769418','670801689770590208','674518870211559428','674860915383992340','725110364773154896','848135530197942282','1075950131347738815','735417877632647208','677886889994223627','737663525266391040','838582160721575936'],
+  ARRAY['682838969179832423','1064926572680847490','794833126270566411','794833143113973760','738754900992721028','993892178893996032','796684897594769418','670801689770590208','674860915383992340','725110364773154896','1071650269416402965'],
+  ARRAY['669514957938753558','800543054221541376','669514986548232193','671669574961201157','801677818760003594','978228788561346571','1044996825754644670'],
+  '735804432985620521'
+);
+
+CREATE TABLE "StaffGrant" (
+  "guildId" TEXT NOT NULL, "roleId" TEXT NOT NULL, "capability" TEXT NOT NULL,
+  PRIMARY KEY ("guildId", "roleId", "capability"),
+  CHECK ("capability" IN ('ANNOUNCEMENTS','GIVEAWAYS','SHOP','EVENTS'))
+);
+CREATE TABLE "WorkerRun" (
+  "guildId" TEXT NOT NULL, "name" TEXT NOT NULL,
+  "startedAt" TIMESTAMPTZ(3), "succeededAt" TIMESTAMPTZ(3), "failedAt" TIMESTAMPTZ(3),
+  "running" BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY ("guildId", "name")
+);
+CREATE TABLE "CommunityEvent" (
+  "id" TEXT PRIMARY KEY, "guildId" TEXT NOT NULL, "title" TEXT NOT NULL, "description" TEXT NOT NULL,
+  "startsAt" TIMESTAMPTZ(3) NOT NULL, "capacity" INTEGER NOT NULL DEFAULT 0 CHECK ("capacity" >= 0),
+  "cancelled" BOOLEAN NOT NULL DEFAULT false, "announcementId" TEXT,
+  "reminderChannelId" TEXT, "reminderMinutes" INTEGER NOT NULL DEFAULT 60 CHECK ("reminderMinutes" BETWEEN 1 AND 10080),
+  "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX "CommunityEvent_guildId_startsAt_id_idx" ON "CommunityEvent"("guildId","startsAt","id");
+CREATE TABLE "EventRsvp" (
+  "eventId" TEXT NOT NULL REFERENCES "CommunityEvent"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  "userDiscordId" TEXT NOT NULL, "response" TEXT NOT NULL CHECK ("response" IN ('GOING','INTERESTED','CANCELLED')),
+  "remindMe" BOOLEAN NOT NULL DEFAULT false,
+  "attendedAt" TIMESTAMPTZ(3), "updatedAt" TIMESTAMP(3) NOT NULL,
+  PRIMARY KEY ("eventId","userDiscordId")
+);
+CREATE INDEX "EventRsvp_userDiscordId_attendedAt_idx" ON "EventRsvp"("userDiscordId","attendedAt");
+CREATE TABLE "Quest" (
+  "id" TEXT PRIMARY KEY, "guildId" TEXT NOT NULL, "title" TEXT NOT NULL, "description" TEXT NOT NULL,
+  "metric" TEXT NOT NULL CHECK ("metric" IN ('DAILY_CLAIMS','CHAT_REWARDS','CONTRIBUTIONS','EVENT_ATTENDANCE')),
+  "target" INTEGER NOT NULL CHECK ("target" > 0), "reward" INTEGER NOT NULL DEFAULT 0 CHECK ("reward" >= 0),
+  "maxClaims" INTEGER NOT NULL DEFAULT 100 CHECK ("maxClaims" > 0),
+  "enabled" BOOLEAN NOT NULL DEFAULT true, "startsAt" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "endsAt" TIMESTAMPTZ(3), CHECK ("endsAt" IS NULL OR "endsAt" > "startsAt"),
+  CHECK ("reward"::BIGINT * "maxClaims" <= 2147483647)
+);
+CREATE INDEX "Quest_guildId_startsAt_id_idx" ON "Quest"("guildId","startsAt","id");
+CREATE TABLE "QuestClaim" (
+  "questId" TEXT NOT NULL REFERENCES "Quest"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  "userDiscordId" TEXT NOT NULL, "title" TEXT NOT NULL, "reward" INTEGER NOT NULL CHECK ("reward" >= 0),
+  "claimedAt" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY ("questId","userDiscordId")
+);
+CREATE INDEX "QuestClaim_userDiscordId_claimedAt_idx" ON "QuestClaim"("userDiscordId","claimedAt");
+CREATE TABLE "ItemPurchase" (
+  "id" BIGSERIAL PRIMARY KEY, "guildId" TEXT NOT NULL, "userDiscordId" TEXT NOT NULL,
+  "itemId" INTEGER NOT NULL, "itemName" TEXT NOT NULL, "paid" INTEGER NOT NULL CHECK ("paid" >= 0),
+  "createdAt" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX "ItemPurchase_guildId_createdAt_idx" ON "ItemPurchase"("guildId","createdAt");

@@ -1,3 +1,4 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
   ApplicationCommandRegistry,
@@ -6,7 +7,7 @@ import {
   Args
 } from '@sapphire/framework';
 import { ApplicationCommandOptionType, ChatInputCommandInteraction, EmbedBuilder, Message } from 'discord.js';
-import axios from 'axios';
+import axios from '../../lib/http';
 
 @ApplyOptions<CommandOptions>({
   name: 'urban',
@@ -14,11 +15,13 @@ import axios from 'axios';
   preconditions: ['GuildOnly']
 })
 export class UrbanCommand extends Command {
-  public override chatInputRun(interaction: ChatInputCommandInteraction) {
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    await interaction.deferReply();
     const query = interaction.options.getString('query', true);
     axios
       .get(`https://api.urbandictionary.com/v0/define?term=${query}`)
       .then(async response => {
+        if (!response.data.list?.length) return interaction.editReply('Urban Dictionary has no definition for that term. Try another spelling or phrase.');
         const definition: string = response.data.list[0].definition;
         const embed = new EmbedBuilder()
           .setColor('#BB7D61')
@@ -33,11 +36,11 @@ export class UrbanCommand extends Command {
           .setFooter({
             text: 'Powered by UrbanDictionary'
           });
-        return await interaction.reply({ embeds: [embed] });
+        return await interaction.editReply({ embeds: [embed] });
       })
       .catch(async error => {
-        console.error(error);
-        return await interaction.reply('Failed to deliver definition :sob:');
+        console.error('External command request failed.');
+        return await interaction.editReply(externalError(error, 'Urban Dictionary').message);
       });
   }
 
@@ -46,7 +49,8 @@ export class UrbanCommand extends Command {
       axios
         .get(`https://api.urbandictionary.com/v0/define?term=${query}`)
         .then(async response => {
-          const definition: string = response.data.list[0].definition;
+          if (!response.data.list?.length) return message.reply('Urban Dictionary has no definition for that term. Try another spelling or phrase.');
+        const definition: string = response.data.list[0].definition;
           const embed = new EmbedBuilder()
             .setColor('#BB7D61')
             .setAuthor({
@@ -63,8 +67,8 @@ export class UrbanCommand extends Command {
           return await message.reply({ embeds: [embed] });
         })
         .catch(async error => {
-          console.error(error);
-          return await message.reply('Failed to deliver definition :sob:');
+          console.error('External command request failed.');
+          return await message.reply(externalError(error, 'Urban Dictionary').message);
         });
   }
 

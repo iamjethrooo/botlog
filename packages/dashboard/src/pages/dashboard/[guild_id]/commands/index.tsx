@@ -1,3 +1,4 @@
+import { dashboardError } from '@bbc-bot/node/userErrors.cjs';
 import { useRouter } from 'next/router';
 import { useState, type ReactElement } from 'react';
 import CommandInfo from '../../../../components/CommandInfo';
@@ -20,7 +21,7 @@ const CommandsDashboardPage: NextPageWithLayout = () => {
   }
 
   if (error || !guildData?.guild) {
-    return <div className="status-panel" role="alert">{error?.message ?? 'Guild unavailable'}</div>;
+    return <div className="status-panel" role="alert">{(error ? dashboardError(error, "commands", false) : undefined) ?? 'Could not load this server. Check that you still have access, then refresh.'}</div>;
   }
 
   return <CommandsDashboardPageComponent guildId={guildId} />;

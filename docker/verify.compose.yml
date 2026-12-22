@@ -1,0 +1,11 @@
+# Synthetic BBC-21 probe, not a real Discord bot. Use a unique -p test project.
+services:
+  dashboard:
+    image: botlog-bbc21-dashboard:verify
+  bot:
+    image: botlog-bbc21-bot:verify
+    command: [node, /app/verify-runtime.cjs]
+    volumes:
+      - ./docker/verify-runtime.cjs:/app/verify-runtime.cjs:ro
+    healthcheck:
+      disable: true

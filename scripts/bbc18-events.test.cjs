@@ -12,7 +12,7 @@ const { performance } = require('node:perf_hooks');
 const root = path.resolve(__dirname, '..');
 const ID = '123456789012345678';
 const NOW = 1762695426597;
-const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+const settle = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
 function deferred() {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -21,9 +21,9 @@ function deferred() {
 function clock() {
   const timers = [];
   return {
-    now: NOW, timers,
+    now: NOW, timers, intervals: [],
     setTimeout(fn, ms) { const timer = { fn, ms }; timers.push(timer); return timer; },
-    setInterval(fn, ms) { this.interval = fn; this.intervalMs = ms; return { fn, ms }; },
+    setInterval(fn, ms) { this.intervals.push({ fn, ms }); this.interval = fn; this.intervalMs = ms; return { fn, ms }; },
     fire() { const timer = timers.shift(); assert.ok(timer, 'expected pending timer'); return timer.fn(); },
   };
 }
@@ -56,6 +56,20 @@ function load(file, { trpc = {}, client = {}, timer = clock(), dependencies = {}
       clearTimeout() {}, clearInterval() {}, isStopping: () => false, trackWork: p => p,
     },
     '../lib/topicState': { topicFile: () => '/synthetic/topics.txt' },
+    '../lib/giveawayRequests': { processGiveawayRequests: async () => {} },
+    '../lib/gameLobbies': { cancelInterruptedLobbies: async () => {} },
+    '../lib/scheduledPosts': { deliverScheduledPosts: async () => {} },
+    '../lib/roomControls': { handleRoomControl: async () => false, syncRoomOwnership: async () => {} },
+    '../../lib/roomControls': { transferRoom: async () => {} },
+    '../lib/recoveryActions': { processRecoveryActions: async () => {} },
+    '../lib/healthMonitor': { checkOperatorHealth: async () => {} },
+    '../lib/colorRoleClaims': { processColorRoleClaims: async () => {} },
+    '../lib/workerHealth': { runWorker: async (_name, work) => work() },
+    '../lib/serverRules': { getServerRules: async () => ({
+      restrictCommands: false, commandChannelIds: [], rewardExcludedChannelIds: ['682838969179832423','1064926572680847490'],
+      mediaOnlyChannelIds: ['669514957938753558'], mediaDiscussionChannelId: '735804432985620521',
+    }) },
+    '../lib/topicDelivery': { sendScheduledTopic: async () => timer.now + 180 * 60 * 1000 },
     // Every topic operation is synthetic, and unexpected file operations fail closed.
     fs: new Proxy({}, { get: (_, key) => () => { throw Error('Real topic file access forbidden: ' + key); } }),
     ...dependencies,
@@ -93,7 +107,7 @@ function messageFixture(options = {}) {
 
 test('settings batch reads only requested keys in one Prisma read; rejects unbounded input', async () => {
   const t = initTRPC.create();
-  const { settingRouter } = load('packages/api/src/routers/setting.ts', { dependencies: { '../trpc': { t }, zod: require('zod') } });
+  const { settingRouter } = load('packages/api/src/routers/setting.ts', { dependencies: { '../trpc': { t, botProcedure: t.procedure }, zod: require('zod') } });
   let calls = 0;
   const caller = settingRouter.createCaller({ prisma: { setting: { findMany: async args => {
     calls++;
@@ -124,7 +138,7 @@ test('the listener checks fresh settings and excludes inmates before requesting 
   assert.equal(f.a.count('setting.getByKeys'), 1);
   assert.equal(f.a.calls[0].input.keys.length, 5);
   assert.deepEqual(JSON.parse(JSON.stringify(f.a.calls.find(c => c.route === 'user.claimMessageReward').input)),
-    { messageId: ID, userId: 'user', name: 'User' });
+    { guildId: 'guild', messageId: ID, userId: 'user', name: 'User' });
   f.message.member.roles.cache.set('inmate', {});
   await f.listener.run(f.message);
   assert.equal(f.a.count('user.claimMessageReward'), 1);
@@ -366,7 +380,7 @@ test('failed presence fetch/rename is handled and retries in a bounded window', 
 });
 
 async function schedulerFixture({ inmates = 0, giveaways = [], api: overrides = {}, topic = 'not-due' } = {}) {
-  const timer = clock(), effects = [], removed = [], messages = new Map(), listeners = new Map();
+  const timer = clock(), effects = [], removed = [], messages = new Map(), listeners = new Map(), releases = [];
   const members = new discord.Collection(Array.from({ length: inmates }, (_, i) => [`inmate${i}`, { id: `inmate${i}`, roles: { remove: async () => { removed.push(`inmate${i}`); } } }]));
   const role = { id: 'inmate', members };
   const guild = { id: 'guild', members: { cache: members, fetch: async () => {} }, roles: { cache: new discord.Collection([['inmate', role]]), fetch: async () => {} } };
@@ -384,12 +398,14 @@ async function schedulerFixture({ inmates = 0, giveaways = [], api: overrides = 
   const channel = { id: 'giveaway', guildId: 'guild', type: discord.ChannelType.GuildText, messages: { fetch: async input => { effects.push('fetch:' + input.message); return messages.get(input.message); } },
     send: async () => { effects.push('announce'); return { id: '323456789012345678' }; } };
   const client = { user: { username: 'Fixture', id: 'bot' }, intervals: {}, activeGiveaways: new Map(),
+    isReady: () => true, music: { queues: { redis: { status: 'ready' } }, conn: { active: true } },
     on(event, listener) { listeners.set(event, listener); }, guilds: { fetch: async () => guild },
-    channels: { cache: new Map([['giveaway', channel], ['general', { send: async () => { effects.push('topic'); } }]]) } };
+    channels: { cache: new Map([['giveaway', channel], ['general', { isTextBased: () => true, send: async () => { effects.push('topic'); } }]]) } };
   const a = api({
-    'setting.getByKey': 'inmate', 'giveaway.getActive': giveaways.map(giveawayId => ({ giveawayId, endsAt: String(NOW - 1) })),
-    'user.getUserById': { user: { lastHeistDate: '0', jailTime: 1 } },
-    'giveaway.getById': ({ giveawayId }) => ({ giveawayId, endsAt: String(timer.now - 1), messageId: giveawayId, numOfWinners: 1, hostId: '', prize: 'Prize', guildId: 'guild', channelId: 'giveaway' }),
+    'setting.getByKey': 'inmate', 'recovery.jailRoles': [], 'giveaway.getActive': giveaways.map(giveawayId => ({ giveawayId, endsAtTimestamp: new Date(NOW - 1) })),
+    'user.getUserById': { user: { lastHeistAt: new Date(NOW - 60000), jailDurationSeconds: 1 } },
+    'recovery.queueJailRelease': input => { releases.push(input); return { queued: true }; },
+    'giveaway.getById': ({ giveawayId }) => ({ giveawayId, endsAtTimestamp: new Date(timer.now - 1), messageId: giveawayId, numOfWinners: 1, hostId: '', prize: 'Prize', guildId: 'guild', channelId: 'giveaway' }),
     'giveaway.getCompletionEntries': [{ userId: 'winner' }], 'giveaway.getParticipants': [{ userId: 'winner' }],
     'giveaway.endGiveaway': ({ giveawayId }) => { effects.push('end:' + giveawayId); }, ...overrides,
   });
@@ -397,11 +413,88 @@ async function schedulerFixture({ inmates = 0, giveaways = [], api: overrides = 
     existsSync: () => topic !== 'empty', readFileSync: () => 'Synthetic topic',
     writeFileSync: () => {}, renameSync: () => {},
   };
-  const loaded = load('packages/bot/src/listeners/ready.ts', { client, timer, trpc: a.trpc, dependencies: fakeFs ? { fs: fakeFs } : {} });
+  const loaded = load('packages/bot/src/listeners/ready.ts', { client, timer, trpc: a.trpc, dependencies: {
+    ...(fakeFs ? { fs: fakeFs } : {}),
+    '../lib/topicDelivery': { sendScheduledTopic: async channel => {
+      if (topic !== 'empty' && topic !== 'not-due') await channel.send('Synthetic topic');
+      return timer.now + 180 * 60 * 1000;
+    } },
+    '../lib/recoveryActions': { processRecoveryActions: async () => {
+      while(releases.length) {
+        const release=releases.shift();
+        const role=guild.roles.cache.get(release.roleId);
+        await role.members.get(release.userId).roles.remove(role);
+      }
+    } },
+  } });
   await new loaded.ReadyListener().run(client);
-  if (topic !== 'not-due') timer.now = 1789723417000 + 180 * 60 * 1000;
+  if (topic !== 'not-due') timer.now += 180 * 60 * 1000;
   return { ...loaded, a, client, guild, role, channel, effects, removed, messages, listeners, tick: () => timer.interval() };
 }
+
+test('jail role settings refresh without restart and keep old-role inmates eligible for release', async () => {
+  const f = await schedulerFixture({ inmates: 1 });
+  f.a.values['user.getUserById'] = { user: { lastHeistAt: new Date(NOW), jailDurationSeconds: 60 } };
+  await f.tick();
+  f.a.values['setting.getByKey'] = 'new-inmate';
+  const member = { id: 'new-member', roles: { remove: async role => { f.removed.push(role.id + ':new-member'); } } };
+  const members = new discord.Collection([['new-member', member]]);
+  f.guild.roles.cache.set('new-inmate', { id: 'new-inmate', members });
+  f.a.values['user.getUserById'] = { user: { lastHeistAt: new Date(NOW - 60000), jailDurationSeconds: 1 } };
+  f.timer.now = NOW + 30000;
+  await f.tick();
+  assert.equal(f.a.count('setting.getByKey'), 2);
+  assert.deepEqual(f.removed, ['inmate0', 'new-inmate:new-member']);
+
+  // Role changes on the refreshed role must still invalidate cached jail deadlines.
+  f.a.values['user.getUserById'] = { user: { lastHeistAt: new Date(NOW), jailDurationSeconds: 100 } };
+  const update = f.listeners.get('guildMemberUpdate');
+  const unjailed = { id: 'new-member', guild: f.guild, roles: { cache: new Map() } };
+  const jailed = { ...unjailed, roles: { cache: new Map([['new-inmate', {}]]) } };
+  update(jailed, unjailed);
+  update(unjailed, jailed);
+  await f.tick();
+  assert.equal(f.a.count('user.getUserById'), 4);
+  assert.equal(f.removed.length, 2);
+});
+
+test('a failed jail settings refresh preserves existing releases and retries later', async () => {
+  const f = await schedulerFixture({ inmates: 1 });
+  f.a.values['setting.getByKey'] = () => { throw Error('API unavailable'); };
+  f.timer.now = NOW + 30000;
+  await f.tick();
+  assert.deepEqual(f.removed, ['inmate0']);
+  f.a.values['setting.getByKey'] = 'new-inmate';
+  const member = { id: 'new-member', roles: { remove: async () => f.removed.push('new-member') } };
+  f.guild.roles.cache.set('new-inmate', { id: 'new-inmate', members: new discord.Collection([['new-member', member]]) });
+  f.timer.now += 30000;
+  await f.tick();
+  assert.ok(f.removed.includes('new-member'));
+});
+
+test('restart reloads old jail roles from durable heist recovery records', async () => {
+  const f = await schedulerFixture({ inmates: 1, api: { 'setting.getByKey': 'replacement-role', 'recovery.jailRoles': ['inmate'] } });
+  await f.tick();
+  assert.deepEqual(f.removed, ['inmate0']);
+});
+
+test('operator monitoring continues while scheduled work is blocked', async () => {
+  let checks = 0;
+  const pending = deferred();
+  const f = await schedulerFixture();
+  const monitor = f.timer.intervals.find(interval => interval.ms === 30000);
+  assert.ok(monitor, 'monitoring must have its own interval');
+  // Replace the API read used by the main loop so that its tick cannot finish.
+  f.a.values['giveaway.getActive'] = () => pending.promise;
+  const tick = f.tick();
+  await settle();
+  const original = f.client.isReady;
+  f.client.isReady = () => { checks++; return original(); };
+  await monitor.fn();
+  assert.equal(checks, 1);
+  pending.resolve([]);
+  await tick;
+});
 
 test('scheduler skips overlapping ticks and awaits inmate role removal before completing', async () => {
   const gate = deferred();
@@ -427,8 +520,8 @@ test('delayed 5-inmate/5-giveaway fixture bounds lookup concurrency and returns 
   const gate = deferred(); let lookups = 0, active = 0, peak = 0;
   const delayed = async value => { lookups++; active++; peak = Math.max(peak, active); await gate.promise; active--; return value; };
   const f = await schedulerFixture({ inmates: 5, giveaways: ['g0','g1','g2','g3','g4'], api: {
-    'user.getUserById': () => delayed({ user: { lastHeistDate: String(NOW), jailTime: 999999 } }),
-    'giveaway.getById': () => delayed({ endsAt: '9999999999999' }),
+    'user.getUserById': () => delayed({ user: { lastHeistAt: new Date(NOW), jailDurationSeconds: 999999 } }),
+    'giveaway.getById': () => delayed({ endsAtTimestamp: new Date(9999999999999) }),
   } });
   const first = f.tick(); await settle();
   f.timer.now += 1000; await f.tick(); f.timer.now += 1000; await f.tick();
@@ -452,8 +545,8 @@ test('giveaway fetch/edit/announcement/completion are awaited in order; active l
 
 test('future giveaways and jail terms do no recurring reads and recheck stored deadlines when due', async () => {
   const f = await schedulerFixture({ inmates: 1, giveaways: ['g1'], api: {
-    'giveaway.getActive': [{ giveawayId: 'g1', endsAt: String(NOW + 10000) }],
-    'user.getUserById': { user: { lastHeistDate: String(NOW), jailTime: 10 } },
+    'giveaway.getActive': [{ giveawayId: 'g1', endsAtTimestamp: new Date(NOW + 10000) }],
+    'user.getUserById': { user: { lastHeistAt: new Date(NOW), jailDurationSeconds: 10 } },
   } });
   for (let second = 1; second <= 9; second++) {
     f.timer.now = NOW + second * 1000;
@@ -468,7 +561,7 @@ test('future giveaways and jail terms do no recurring reads and recheck stored d
   assert.ok(f.effects.includes('end:g1'));
   assert.deepEqual(f.removed, [], 'inmate is still jailed at the exact deadline');
 
-  f.a.values['user.getUserById'] = { user: { lastHeistDate: String(NOW), jailTime: 20 } };
+  f.a.values['user.getUserById'] = { user: { lastHeistAt: new Date(NOW), jailDurationSeconds: 20 } };
   f.timer.now = NOW + 11000;
   await f.tick();
   assert.equal(f.a.count('user.getUserById'), 2);
@@ -490,20 +583,38 @@ test('inmate role changes invalidate cached deadlines and prevent release from a
   const jailed = { id: 'inmate0', guild: f.guild, roles: { cache: new Map([['inmate', {}]]) } };
   update(jailed, unjailed);
   update(unjailed, jailed);
-  pending.resolve({ user: { lastHeistDate: '0', jailTime: 1 } });
+  pending.resolve({ user: { lastHeistAt: null, jailDurationSeconds: 1 } });
   await first;
   assert.deepEqual(f.removed, []);
-  f.a.values['user.getUserById'] = { user: { lastHeistDate: String(NOW), jailTime: 30 } };
+  f.a.values['user.getUserById'] = { user: { lastHeistAt: new Date(NOW), jailDurationSeconds: 30 } };
   await f.tick();
   await f.tick();
   assert.equal(f.a.count('user.getUserById'), 2);
   assert.deepEqual(f.removed, []);
 });
 
+test('automatic expiry queues the observed deadline and does not release a replaced sentence', async () => {
+  const f=await schedulerFixture({inmates:1,api:{'recovery.queueJailRelease':input=>{
+    assert.equal(input.userId,'inmate0');assert.equal(input.roleId,'inmate');
+    assert.equal(input.expectedReleaseAt.getTime(),NOW-59000);
+    return {queued:false};
+  }}});
+  await f.tick();
+  assert.equal(f.a.count('recovery.queueJailRelease'),1);
+  assert.deepEqual(f.removed,[]);
+});
+
+test('automatic expiry preserves roles with missing or invalid sentence information', async () => {
+  for(const user of [null,{lastHeistAt:null,jailDurationSeconds:1},{lastHeistAt:new Date(NOW),jailDurationSeconds:null}]) {
+    const f=await schedulerFixture({inmates:1,api:{'user.getUserById':{user}}});
+    await f.tick();assert.deepEqual(f.removed,[]);assert.equal(f.a.count('recovery.queueJailRelease'),0);
+  }
+});
+
 test('scheduler lookup/Discord/completion failures are isolated and failed giveaways remain active', async () => {
   for (const stage of ['lookup', 'fetch', 'edit', 'announce', 'end']) {
     const f = await schedulerFixture({ inmates: 2, giveaways: ['g1', 'g2'] });
-    f.a.values['user.getUserById'] = ({ id }) => { if (id === 'inmate0') throw Error('API down'); return { user: { lastHeistDate: '0', jailTime: 1 } }; };
+    f.a.values['user.getUserById'] = ({ id }) => { if (id === 'inmate0') throw Error('API down'); return { user: { lastHeistAt: new Date(NOW - 60000), jailDurationSeconds: 1 } }; };
     if (stage === 'lookup') {
       const original = f.a.values['giveaway.getById'];
       f.a.values['giveaway.getById'] = input => { if (input.giveawayId === 'g1') throw Error('down'); return original(input); };

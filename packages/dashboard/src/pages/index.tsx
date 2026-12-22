@@ -21,7 +21,7 @@ const IndexPage: NextPage = () => (
       <div className="site-width flex flex-wrap items-center justify-between gap-3 py-4">
         <Logo />
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Link href="/dashboard"><a className="button">Dashboard <span aria-hidden="true">↗</span></a></Link>
+          <Link legacyBehavior href="/dashboard"><a className="button">Dashboard <span aria-hidden="true">↗</span></a></Link>
           <AccountMenu />
         </div>
       </div>
@@ -37,7 +37,7 @@ const IndexPage: NextPage = () => (
             Set up temporary voice channels, turn commands on or off, and decide who can use them.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
-            <Link href="/dashboard"><a className="button button-primary">Open dashboard <span aria-hidden="true">→</span></a></Link>
+            <Link legacyBehavior href="/dashboard"><a className="button button-primary">Open dashboard <span aria-hidden="true">→</span></a></Link>
             <a className="button" href="https://github.com/iamjethrooo/bbc-bot" target="_blank" rel="noreferrer">Source code <span aria-hidden="true">↗</span></a>
           </div>
         </div>

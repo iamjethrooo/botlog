@@ -15,6 +15,8 @@ function localOptions(env) {
 
 async function main() {
   require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+  require('../docker/runtime.cjs').requireBotSecret(process.env);
+  if (!process.env.GUILD_ID?.trim()) throw new Error('GUILD_ID is required for the shared economy server');
   const mode = process.argv[2];
   if (!['dev', 'start'].includes(mode)) throw new Error('Expected dev or start');
   const args = localOptions(process.env);
@@ -30,7 +32,7 @@ async function main() {
       return;
     }
   }
-  const child = spawn(process.execPath, [nextCli, mode, ...args], {
+  const child = spawn(process.execPath, [nextCli, mode, ...args, ...(mode === 'dev' ? ['--webpack'] : [])], {
     cwd: dashboard, stdio: 'inherit', env: process.env
   });
   child.on('exit', code => { process.exitCode = code ?? 1; });

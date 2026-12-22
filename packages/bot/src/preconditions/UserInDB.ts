@@ -26,7 +26,7 @@ export class UserInDB extends Precondition {
       if (!user) throw new Error();
     } catch (error) {
       Logger.error(error);
-      return this.error({ message: 'Something went wrong!' });
+      return this.error({ message: 'Botlog could not create or load your account, so this command could not start. Try again shortly.' });
     }
 
     return this.ok();

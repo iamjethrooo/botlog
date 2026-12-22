@@ -1,13 +1,18 @@
-import { t } from '../trpc';
+import { botProcedure, t } from '../trpc';
 import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
+import { economyTransaction } from '../economy';
+
+function reminderResponse<T extends { scheduledAt: Date | null }>(reminder: T) {
+  return { ...reminder, dateTime: reminder.scheduledAt?.toISOString() ?? null };
+}
 export const reminderRouter = t.router({
-  getAll: t.procedure.query(async ({ ctx }) => {
+  getAll: botProcedure.query(async ({ ctx }) => {
     const reminders = await ctx.prisma.reminder.findMany();
 
-    return { reminders: reminders.map(reminder => ({ ...reminder, userId: reminder.userDiscordId })) };
+    return { reminders: reminders.map(reminder => ({ ...reminderResponse(reminder), userId: reminder.userDiscordId })) };
   }),
-  getReminder: t.procedure
+  getReminder: botProcedure
     .input(
       z.object({
         userId: z.string(),
@@ -22,12 +27,12 @@ export const reminderRouter = t.router({
           userDiscordId: userId,
           event
         },
-        include: { user: true }
+        include: { user: { select: { discordId: true, timeOffset: true } } }
       });
 
-      return { reminder: reminder && { ...reminder, userId: reminder.userDiscordId } };
+      return { reminder: reminder && { ...reminderResponse(reminder), userId: reminder.userDiscordId } };
     }),
-  getByUserId: t.procedure
+  getByUserId: botProcedure
     .input(
       z.object({
         userId: z.string()
@@ -42,7 +47,6 @@ export const reminderRouter = t.router({
         },
         select: {
           event: true,
-          dateTime: true,
           scheduledAt: true,
           description: true
         },
@@ -51,9 +55,9 @@ export const reminderRouter = t.router({
         }
       });
 
-      return { reminders };
+      return { reminders: reminders.map(reminderResponse) };
     }),
-  create: t.procedure
+  create: botProcedure
     .input(
       z.object({
         userId: z.string(),
@@ -73,21 +77,28 @@ export const reminderRouter = t.router({
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Provide a reminder timestamp with an explicit time zone.' });
       }
 
-      const reminder = await ctx.prisma.reminder.create({
+      const recurrence = { hourly: 60, daily: 1440, weekly: 10080 }[repeat?.toLowerCase() ?? ''];
+      if (repeat && repeat !== 'none' && !recurrence) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Repeat must be hourly, daily, weekly, or none.' });
+      const reminder = await economyTransaction(ctx.prisma, async tx => {
+      const saved = await tx.reminder.create({
         data: {
           event,
           description,
-          dateTime: dateTime ?? scheduledAt.toISOString(),
           scheduledAt,
           repeat,
           timeOffset,
           user: { connect: { discordId: userId } }
         }
       });
+      await tx.scheduledPost.create({ data: { id: 'legacy-reminder:' + saved.id, legacyReminderId: saved.id, ownerDiscordId: userId,
+        kind: 'REMINDER', title: event, content: description ?? '', nextAt: scheduledAt, repeatMinutes: recurrence ?? null,
+        timeZone: timeOffset === 8 ? 'Asia/Manila' : 'UTC' } });
+      return saved;
+      });
 
-      return { reminder: { ...reminder, userId: reminder.userDiscordId } };
+      return { reminder: { ...reminderResponse(reminder), userId: reminder.userDiscordId } };
     }),
-  delete: t.procedure
+  delete: botProcedure
     .input(
       z.object({
         userId: z.string(),
@@ -97,11 +108,16 @@ export const reminderRouter = t.router({
     .mutation(async ({ ctx, input }) => {
       const { userId, event } = input;
 
-      const reminder = await ctx.prisma.reminder.deleteMany({
+      const reminder = await economyTransaction(ctx.prisma, async tx => {
+      const posts = await tx.scheduledPost.findMany({ where: { ownerDiscordId: userId, kind: 'REMINDER', title: event, legacyReminderId: { not: null } }, select: { id: true } });
+      await tx.scheduledPost.updateMany({ where: { id: { in: posts.map(post => post.id) } }, data: { enabled: false } });
+      await tx.scheduledDelivery.updateMany({ where: { scheduleId: { in: posts.map(post => post.id) }, status: 'PENDING' }, data: { status: 'CANCELLED' } });
+      return tx.reminder.deleteMany({
         where: {
           userDiscordId: userId,
           event
         }
+      });
       });
 
       return { reminder };

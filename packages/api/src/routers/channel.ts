@@ -1,9 +1,8 @@
 import { t } from "../trpc";
 import { z } from "zod";
-import { APIGuildChannel, APIGuildTextChannel, ChannelType } from "discord-api-types/v10";
-import { getFetch } from "@trpc/client";
-
-const fetch = getFetch();
+import { type RESTGetAPIGuildChannelsResult, APIGuildTextChannel, ChannelType } from "discord-api-types/v10";
+import { discordRequest } from '../discord';
+import { requireGuildManager } from "../guildAccess";
 
 export const channelRouter = t.router({
   getAll: t.procedure
@@ -12,22 +11,20 @@ export const channelRouter = t.router({
         guildId: z.string(),
       })
     )
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const { guildId } = input;
 
+      if (!ctx.botAuthenticated) await requireGuildManager(ctx, guildId);
       const token = process.env.DISCORD_TOKEN;
 
       // call the discord api with the token and the guildId and get all the guild's text channels
-      const response = await fetch(
-        `https://discordapp.com/api/guilds/${guildId}/channels`,
+      const responseChannels = await discordRequest<RESTGetAPIGuildChannelsResult>(
+        `https://discord.com/api/v10/guilds/${guildId}/channels`,
         {
           headers: {
             Authorization: `Bot ${token}`,
           },
-        }
-      );
-      const responseChannels: APIGuildChannel<ChannelType>[] = <APIGuildChannel<ChannelType>[]>(
-        await response.json()
+        }, 'Fetching guild channels'
       );
 
       const channels: APIGuildTextChannel<ChannelType.GuildText>[] = responseChannels.filter(

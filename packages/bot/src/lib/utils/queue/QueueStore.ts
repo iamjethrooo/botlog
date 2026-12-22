@@ -91,9 +91,8 @@ export class QueueStore extends Collection<string, Queue> {
       [cursor] = response;
 
       for (const key of response[1]) {
-        // Slice 'skyra.a.' from the start, and '.p' from the end:
-        const id = key.slice(8, -2);
-        guilds.add(id);
+        const match = /^music\.(\d+)\.position$/.exec(key);
+        if (match) guilds.add(match[1]!);
       }
     } while (cursor !== '0');
 

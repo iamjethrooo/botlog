@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly isolated Botlog database restore
+
+[Timer]
+# Sunday 03:20 UTC = Sunday 11:20 Asia/Manila; leave time for the 03:00 backup.
+OnCalendar=Sun *-*-* 03:20:00 UTC
+Persistent=true
+Unit=botlog-verify.service
+
+[Install]
+WantedBy=timers.target

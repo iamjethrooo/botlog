@@ -1,0 +1,36 @@
+# Optional overlay, selected only by the reviewed Docker database release mode.
+services:
+  dashboard:
+    depends_on:
+      postgres:
+        condition: service_healthy
+  postgres:
+    image: ${POSTGRES_IMAGE:?Reviewed immutable PostgreSQL image required}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file:
+      - path: ${POSTGRES_ENV_FILE:?Private PostgreSQL credentials required}
+        format: raw
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: ${POSTGRES_DATABASE:?Environment database required}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      PGDATA: /var/lib/postgresql/${POSTGRES_MAJOR:?Source PostgreSQL major required}/docker
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U postgres -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  postgres_data:
+    name: ${POSTGRES_VOLUME_NAME:?Environment-scoped PostgreSQL volume required}

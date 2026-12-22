@@ -3,6 +3,7 @@ import {
   type APIChannel, type APIGuild, type APIGuildMember, type RESTGetAPIGuildChannelsResult,
 } from 'discord-api-types/v10';
 import { discordRequest } from './discord';
+type GuildChannel = RESTGetAPIGuildChannelsResult[number];
 
 export type FeatureHealth = {
   state: 'healthy' | 'attention' | 'disabled' | 'unavailable';
@@ -35,14 +36,14 @@ export function fetchGuildChannels(guildId: string) {
   );
 }
 
-function botPermissions(guild: APIGuild, member: APIGuildMember, botId: string) {
+export function botPermissions(guild: APIGuild, member: APIGuildMember, botId: string) {
   const roleIds = new Set(member.roles);
   const base = guild.roles.reduce((bits, role) =>
     role.id === guild.id || roleIds.has(role.id) ? bits | BigInt(role.permissions) : bits, BigInt(0)
   );
   const bypass = guild.owner_id === botId || Boolean(base & PermissionFlagsBits.Administrator);
 
-  return (channel: APIChannel | undefined, required: Record<string, bigint>) => {
+  return (channel: APIChannel | GuildChannel | undefined, required: Record<string, bigint>) => {
     if (bypass) return [];
     let bits = base;
     let roleAllow = BigInt(0);
@@ -87,8 +88,8 @@ function welcomeSetup(settings: ChannelFeatureSettings): FeatureHealth | null {
 }
 
 function checkVoice(
-  channel: APIChannel | undefined,
-  category: APIChannel | undefined,
+  channel: GuildChannel | undefined,
+  category: GuildChannel | undefined,
   missingPermissions: ReturnType<typeof botPermissions>
 ): FeatureHealth {
   if (category?.type !== ChannelType.GuildCategory || channel?.type !== ChannelType.GuildVoice) {
@@ -129,7 +130,7 @@ function checkVoice(
     nextStep: 'Join the hub in Discord to test temporary channel creation.' };
 }
 
-function checkWelcome(channel: APIChannel | undefined, missingPermissions: ReturnType<typeof botPermissions>): FeatureHealth {
+function checkWelcome(channel: GuildChannel | undefined, missingPermissions: ReturnType<typeof botPermissions>): FeatureHealth {
   if (!channel || (channel.type !== ChannelType.GuildText && channel.type !== ChannelType.GuildAnnouncement)) {
     return { state: 'attention', detail: 'The saved welcome channel is missing or inaccessible in Discord.',
       nextStep: 'Restore BBC Bot’s access or choose another text or announcement channel.' };
@@ -152,7 +153,7 @@ export async function checkChannelFeatureHealth(guildId: string, settings: Chann
 
   const unavailable: FeatureHealth = {
     state: 'unavailable',
-    detail: 'Couldn’t verify the Discord setup.',
+    detail: 'Botlog could not verify the Discord setup. Its status is unknown. Use Recheck features to try again.',
     nextStep: 'Use Recheck features to try again.'
   };
   const botId = process.env.DISCORD_CLIENT_ID;

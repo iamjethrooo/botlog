@@ -28,7 +28,7 @@ const HeaderButton = ({
           {children}
         </a>
       ) : (
-        <Link href={linkTo} target={newWindow ? '_blank' : ''}>
+        <Link legacyBehavior href={linkTo} target={newWindow ? '_blank' : ''}>
           <a className={linkStyles}>{children}</a>
         </Link>
       )}

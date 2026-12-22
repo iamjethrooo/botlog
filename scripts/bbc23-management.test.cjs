@@ -15,7 +15,8 @@ function load(file, deps, globals = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
   }).outputText;
   const exports = {};
-  vm.runInNewContext(source, { exports, URL, ...globals, require(id) {
+  vm.runInNewContext(source, { exports, URL, AbortSignal, ...globals, require(id) {
+    if (id === './economyResult' || id === '../economyResult') return load('packages/api/src/economyResult.ts', {});
     if (id in deps) return deps[id];
     return require(id);
   } }, { filename: file });
@@ -27,14 +28,15 @@ function fixture(fetch, memberships = [{ id: 'guild', owner: false, permissions:
       ? Promise.resolve(response(200, memberships))
       : fetch(url, init)
   } });
-  const guildAccess = load('packages/api/src/guildAccess.ts', { './discord': discord });
+  const guildAccess = load('packages/api/src/guildAccess.ts', { './discord': discord }, { AbortSignal });
   const management = load('packages/api/src/commandManagement.ts', { './discord': discord },
     { process: { env: { DISCORD_CLIENT_ID: 'app', DISCORD_TOKEN: 'bot' } } });
   const permissions = load('packages/api/src/commandPermissions.ts', {});
   const activity = load('packages/api/src/dashboardActivity.ts', {});
   const featureHealth = load('packages/api/src/guildFeatureHealth.ts', { './discord': discord },
     { process: { env: { DISCORD_CLIENT_ID: '100000000000000010', DISCORD_TOKEN: 'bot' } } });
-  const deps = { '../trpc': { t }, '../discord': discord,
+  const deps = { '../trpc': { t, botProcedure: t.procedure }, '../discord': discord,
+    '../boundedArray': load('packages/api/src/boundedArray.ts', {}),
     '../commandManagement': management, '../commandPermissions': permissions, '../guildAccess': guildAccess,
     '../dashboardActivity': activity, '../guildFeatureHealth': featureHealth,
     '../economy': load('packages/api/src/economy.ts', {}) };
@@ -48,6 +50,18 @@ const response = (status, body) => ({ ok: status >= 200 && status < 300, status,
 const session = { user: { id: 'user', discordId: 'discord-user' } };
 const account = { findUnique: async () => ({ userId: 'user', access_token: 'oauth' }) };
 const plain = value => JSON.parse(JSON.stringify(value));
+
+test('concurrent manager checks share a Discord lookup and later checks see revoked access', async () => {
+  let calls = 0;
+  const { requireGuildManager } = load('packages/api/src/guildAccess.ts', {
+    './discord': { discordRequest: async () => ++calls === 1 ? [{ id: 'guild', permissions: '8' }] : [] },
+  }, { AbortSignal });
+  const ctx = { session, prisma: { account } };
+  await Promise.all([requireGuildManager(ctx, 'guild'), requireGuildManager(ctx, 'guild')]);
+  assert.equal(calls, 1);
+  await assert.rejects(requireGuildManager(ctx, 'guild'), { code: 'FORBIDDEN' });
+  assert.equal(calls, 2);
+});
 
 function settingsFixture(settings) {
   let current = settings;
@@ -186,7 +200,8 @@ test('welcome settings require guild access and a valid destination before enabl
       writes.push(plain(data));
       return data;
     }
-  } };
+  }, dashboardActivity: { create: async () => ({}) } };
+  prisma.$transaction = async operation => operation(prisma);
   const routers = fixture(async (url, init) => {
     assert.ok(url.endsWith(`/guilds/${guildId}/channels`));
     assert.equal(init.headers.Authorization, 'Bot bot');
@@ -324,7 +339,7 @@ test('command detail uses guild scope and permission errors remain failures', as
   });
   const prisma = { account };
   await assert.rejects(routers.command.createCaller({ session, prisma }).getCommandAndGuildChannels({ guildId: 'guild', commandId: 'one' }),
-    error => error.code === 'FORBIDDEN' && /403/.test(error.message));
+    error => error.code === 'FORBIDDEN' && /required Discord permissions/.test(error.message));
   assert.ok(calls.some(url => url.endsWith('/applications/app/commands/one')));
   assert.ok(!calls.some(url => url.endsWith('/guilds/guild/commands/one')));
 });

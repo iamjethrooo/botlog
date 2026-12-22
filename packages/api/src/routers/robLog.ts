@@ -1,13 +1,13 @@
-import { t } from "../trpc";
+import { botProcedure, t } from "../trpc";
 import { z } from "zod";
-import { discordEventId, economyError, economyOperation, economySettings } from "../economy";
+import { discordEventId, economyError, economyOperation, economySettings, recordEconomyFlow } from "../economy";
 
 const latestFirst = [{ timestamp: "desc" }, { id: "desc" }] as const;
 const protectionMs = 6 * 60 * 60 * 1000;
 const itemKeys = ["LUCK_POTION", "UNSTABLE_POTION", "FORTUNE_AMULET", "SENTRY_WARD"];
 
 export const robLogRouter = t.router({
-  resolveRobbery: t.procedure
+  resolveRobbery: botProcedure
     .input(z.object({
       eventId: discordEventId,
       robberId: z.string().min(1),
@@ -34,11 +34,11 @@ export const robLogRouter = t.router({
         ]);
         if (!Number.isInteger(settings.robMin) || !Number.isInteger(settings.robMax) ||
             settings.robMin > settings.robMax || settings.robMax > 2147483647) {
-          economyError("Invalid robbery amount settings.");
+          economyError("Robbery amount settings are invalid. Ask an administrator to correct them before using this feature.");
         }
 
         const now = Date.now();
-        const retryAt = Number(robber.lastRobAt ?? robber.lastRobDate) + settings.robCooldown * 1000;
+        const retryAt = Number(robber.lastRobAt) + settings.robCooldown * 1000;
         if (retryAt > now) return { ...scope, status: "cooldown" as const, retryAt };
         const lastVictim = await tx.robLog.findFirst({
           where: { robberId, success: true }, orderBy: [...latestFirst],
@@ -65,7 +65,7 @@ export const robLogRouter = t.router({
           + (luck ? settings.luckyCharmIncrease : 0)
           + (unstable ? unstableSign * settings.luckyCharmIncrease : 0)
           + amulets * settings.fortuneAmuletIncrease - wards * settings.sentryWardDecrease;
-        if (Number(victim.lastBodyguardAt ?? victim.lastBodyguardDate) + Math.round(settings.bodyguardDuration * 1000) > now) {
+        if (Number(victim.lastBodyguardAt) + Math.round(settings.bodyguardDuration * 1000) > now) {
           chance -= 0.85;
         } else if (robberId === "746430201298419863" && victimId === "881910448818098186") {
           chance = 0;
@@ -81,13 +81,13 @@ export const robLogRouter = t.router({
             cash: { increment: success ? amount : -amount },
             failedRobAttempts: success ? 0 : { increment: 1 },
             lastRobAt: new Date(now),
-            lastRobDate: String(now),
           },
         });
         if (success) {
           await tx.user.update({ where: { discordId: victimId }, data: { cash: { decrement: amount } } });
         } else {
           await tx.guild.update({ where: { id: guildId }, data: { bank: { increment: amount } } });
+          await recordEconomyFlow(tx, guildId, "robbery_fine", { bank: amount });
         }
 
         const consumed = [luck, unstable].flatMap(row => row ? [row] : []);
@@ -101,13 +101,13 @@ export const robLogRouter = t.router({
           ...scope, status: "resolved" as const, success, amount,
           consumedItems: consumed.map(row => `${row.item.emoji ?? ""}**${row.item.name}**`),
         };
-      });
+      }, { guildId, actorDiscordId: robberId });
       if (result.victimId !== victimId || result.guildId !== guildId) {
         economyError("This Discord event was recorded for a different robbery.");
       }
       return result;
     }),
-  getLastRobbed: t.procedure
+  getLastRobbed: botProcedure
     .input(
       z.object({
         victimId: z.string(),
@@ -123,7 +123,7 @@ export const robLogRouter = t.router({
       });
       return { lastRobbery };
     }),
-  getLastVictimRobbed: t.procedure
+  getLastVictimRobbed: botProcedure
     .input(
       z.object({
         robberId: z.string(),
@@ -139,7 +139,7 @@ export const robLogRouter = t.router({
       });
       return { lastVictim };
     }),
-  create: t.procedure
+  create: botProcedure
     .input(
       z.object({
         robberId: z.string(),

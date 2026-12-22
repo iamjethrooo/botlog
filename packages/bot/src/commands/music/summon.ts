@@ -6,6 +6,7 @@ import {
 } from '@sapphire/framework';
 import type { CommandInteraction } from 'discord.js';
 import { container } from '@sapphire/framework';
+import { musicTests } from '../../lib/musicTest';
 
 @ApplyOptions<CommandOptions>({
   name: 'summon',
@@ -19,9 +20,13 @@ import { container } from '@sapphire/framework';
 })
 export class SummonCommand extends Command {
   public override async chatInputRun(interaction: CommandInteraction): Promise<any> {
-    console.log('summoned!');
+    await interaction.deferReply();
+    if (musicTests.has(interaction.guildId!))
+      return interaction.editReply('A short operator playback test is running. Try again when it finishes.');
     const { client } = container;
     const { music } = client;
+    if (!music.ws.active || !music.ws.session)
+      return interaction.editReply('Botlog is not connected to the audio server. Try again after it reconnects; contact an administrator if it stays offline.');
 
     // had a precondition make sure the user is infact in a voice channel
     const voiceChannel = interaction.guild?.voiceStates?.cache?.get(
@@ -33,9 +38,9 @@ export class SummonCommand extends Command {
 
     if (!queue.player) {
       const player = queue.createPlayer();
-      await player.connect(voiceChannel.id, { deafened: true });
+      await player.voice.connect(voiceChannel.id, { deafened: true });
     }
-    
+    return interaction.editReply(`Joining ${voiceChannel.name}.`);
   }
 
   public override registerApplicationCommands(

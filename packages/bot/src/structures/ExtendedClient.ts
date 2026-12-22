@@ -10,10 +10,14 @@ import Redis from "ioredis";
 import { deletePlayerEmbed } from "../lib/utils/music/buttonsCollector";
 import path from "path";
 import dotenv from "dotenv";
+import { createDiscordRestAgent } from '../lib/discordRest';
 
 dotenv.config({
   path: path.resolve(__dirname, "../../../../.env"),
 });
+if (!process.env.BOT_API_SECRET || process.env.BOT_API_SECRET.length < 32) {
+  throw new Error('BOT_API_SECRET must contain at least 32 characters before the bot starts.');
+}
 
 export class ExtendedClient extends SapphireClient {
   startupReady = false;
@@ -29,7 +33,7 @@ export class ExtendedClient extends SapphireClient {
   rrPlayers: [];
   rrBet: Number;
   rrIsOngoing: boolean;
-  rrActive: boolean;
+  rrActive = false;
   activeGiveaways = new Map<string, number>();
   holdupMembers: String[];
   holdupLeader: String;
@@ -38,6 +42,7 @@ export class ExtendedClient extends SapphireClient {
 
   public constructor() {
     super({
+      rest: { agent: createDiscordRestAgent() },
       defaultPrefix: process.env.PREFIX,
       caseInsensitivePrefixes: true,
       caseInsensitiveCommands: true,
@@ -80,18 +85,29 @@ export class ExtendedClient extends SapphireClient {
     });
 
     this.ws.on(GatewayDispatchEvents.VoiceServerUpdate, (data) => {
-      this.music.handleVoiceUpdate(data);
+      void this.music.players.handleVoiceUpdate(data).catch(() => this.logger.error("Audio voice update failed."));
     });
 
     this.ws.on(GatewayDispatchEvents.VoiceStateUpdate, async (data) => {
-      // handle if a mod right-clicks disconnect on the bot
-      if (!data.channel_id && data.user_id == this.application?.id) {
-        const queue = this.music.queues.get(data.guild_id);
-        await deletePlayerEmbed(queue);
-        await queue.clear();
-        queue.destroyPlayer();
+      // Keep the event tied to its observed player. Cleanup can await Redis or
+      // Discord while a newer connection creates or rejoins a player.
+      const player = this.music.players.resolve(data.guild_id);
+      if (!player) return;
+      try {
+        await player.voice.handleVoiceUpdate(data);
+        if (!data.channel_id && data.user_id === this.application?.id) {
+          const stillDisconnected = () =>
+            this.music.players.resolve(data.guild_id) === player && !player.voice.channelId;
+          if (!stillDisconnected()) return;
+          const queue = this.music.queues.get(data.guild_id);
+          await deletePlayerEmbed(queue, stillDisconnected);
+          if (!stillDisconnected()) return;
+          await queue.clear();
+          if (stillDisconnected()) await queue.destroyPlayer();
+        }
+      } catch {
+        this.logger.error("Audio voice update failed.");
       }
-      this.music.handleVoiceUpdate(data);
     });
 
     this.leaveTimers = {};
@@ -107,7 +123,6 @@ export class ExtendedClient extends SapphireClient {
     this.rrPlayers = [];
     this.rrBet = 0;
     this.rrIsOngoing = false;
-    this.rrActive = false;
     this.holdupMembers = [];
     this.holdupLeader = "";
     this.holdupVictim = "";

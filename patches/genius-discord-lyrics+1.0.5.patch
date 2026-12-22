@@ -1,0 +1,21 @@
+diff --git a/node_modules/genius-discord-lyrics/dist/index.js b/node_modules/genius-discord-lyrics/dist/index.js
+--- a/node_modules/genius-discord-lyrics/dist/index.js
++++ b/node_modules/genius-discord-lyrics/dist/index.js
+@@ -23,3 +23,3 @@
+ exports.GeniusLyrics = void 0;
+-const cheerio_1 = __importDefault(require("cheerio"));
++const cheerio_1 = require("cheerio");
+ const axios_1 = __importDefault(require("axios"));
+@@ -51,3 +51,2 @@
+                     catch (e) {
+-                        console.log(e);
+                         reject(':x: No song has been found for this query');
+@@ -65,3 +65,3 @@
+                         const text = yield response.data;
+-                        const $ = cheerio_1.default.load(text);
++                        const $ = cheerio_1.load(text);
+                         let lyrics = $('.lyrics').text().trim();
+@@ -81,3 +80,2 @@
+                     catch (e) {
+-                        console.log(e);
+                         reject('There was a problem fetching lyrics for this song, please try again');

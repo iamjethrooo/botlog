@@ -1,4 +1,5 @@
-const { requireEnv, requestReady, waitFor } = require('./runtime.cjs');
+const { requireEnv, requireBotSecret, requestReady, waitFor } = require('./runtime.cjs');
+requireBotSecret(process.env);
 requireEnv(process.env, ['DISCORD_TOKEN', 'GUILD_ID', 'API_INTERNAL_URL',
   'REDIS_HOST', 'LAVA_HOST', 'LAVA_PASS', 'LAVA_PORT', 'BOT_DATA_DIR']);
 const { getApiUrl } = require('../packages/node/api-url.cjs');

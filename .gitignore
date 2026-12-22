@@ -64,3 +64,7 @@ logs
 config.json 
 test.js
 json.sqlite
+
+# Private operator state and disposable bot runtime data
+/docs/private/
+/packages/bot/data/

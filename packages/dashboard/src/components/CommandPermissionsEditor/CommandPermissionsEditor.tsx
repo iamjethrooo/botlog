@@ -1,3 +1,4 @@
+import { dashboardError } from '@bbc-bot/node/userErrors.cjs';
 import { useState } from 'react';
 import { toast } from 'react-toastify';
 import {
@@ -6,6 +7,8 @@ import {
 import type { PermissionMode, PermissionRole, PermissionRule } from '@bbc-bot/api/src/commandPermissions';
 import { trpc } from '../../utils/trpc';
 import { RolePermissionPicker } from './RolePermissionPicker';
+import FormActions from '../FormActions/FormActions';
+import { useUnsavedChanges } from '../UnsavedChanges/UnsavedChanges';
 
 function draftSignature(payload: ReturnType<typeof serializeRolePermissions>) {
   return JSON.stringify([payload.type, payload.permissions.map(rule => rule.id).sort()]);
@@ -21,7 +24,10 @@ export default function CommandPermissionsEditor({ guildId, commandId, roles, pe
   const payload = serializeRolePermissions(draft);
   const signature = draftSignature(payload);
   const [savedSignature, setSavedSignature] = useState(signature);
+  const [savedDraft, setSavedDraft] = useState(draft);
+  const [saved, setSaved] = useState(false);
   const isDirty = signature !== savedSignature;
+  useUnsavedChanges(isDirty);
   const exceptions = draft.mode === 'allow' ? draft.deniedRoles : draft.allowedRoles;
   const [openAllowModal, setOpenAllowModal] = useState(false);
   const [openDenyModal, setOpenDenyModal] = useState(false);
@@ -32,6 +38,8 @@ export default function CommandPermissionsEditor({ guildId, commandId, roles, pe
     mutate({ guildId, commandId, ...payload }, {
       onSuccess: result => {
         setSavedSignature(signature);
+        setSavedDraft(draft);
+        setSaved(true);
         void utils.command.getCommandAndGuildChannels.invalidate({ guildId, commandId });
         void utils.guild.getRecentActivity.invalidate({ guildId });
         if (result.activityRecorded === false) {
@@ -40,19 +48,16 @@ export default function CommandPermissionsEditor({ guildId, commandId, roles, pe
           toast.success('Permissions updated!');
         }
       },
-      onError: error => toast.error(error.message)
+      onError: error => toast.error(dashboardError(error, "Command Permissions Editor", false))
     });
   }
 
   return (
-    <div className="surface p-5 sm:p-6">
+    <form className="surface p-5 sm:p-6" onSubmit={event => { event.preventDefault(); handleSave(); }}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold text-white">Role permissions</h2>
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm text-amber-200" role="status">{isDirty ? 'Unsaved changes' : ''}</span>
-          <button type="button" disabled={isLoading} onClick={handleSave}
-            className="button button-primary">{isLoading ? 'Saving…' : 'Save permissions'}</button>
-        </div>
+        <FormActions dirty={isDirty} saving={isLoading} saved={saved} label="Save permissions"
+          onDiscard={() => { setDraft(savedDraft); setOpenAllowModal(false); setOpenDenyModal(false); }} />
       </div>
       <fieldset className="mt-5 grid gap-3" disabled={isLoading}>
         <legend className="sr-only">Default access</legend>
@@ -94,6 +99,6 @@ export default function CommandPermissionsEditor({ guildId, commandId, roles, pe
         ) : <p className="muted mt-1">No role exceptions.</p>}
         <p className="muted mt-3">Discord also applies its Administrator rules and any user or channel overrides.</p>
       </section>
-    </div>
+    </form>
   );
 }

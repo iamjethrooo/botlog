@@ -92,7 +92,7 @@ export class Queue {
   }
 
   public get player(): Player {
-    return this.store.client.players.get(this.guildID)!;
+    return this.store.client.players.resolve(this.guildID)!;
   }
 
   public get playing(): boolean {
@@ -116,15 +116,15 @@ export class Queue {
 
   public get voiceChannelID(): string | null {
     if (!this.player) return null;
-    return this.player.channelId ?? null;
+    return this.player.voice.channelId ?? null;
   }
 
   public createPlayer(): Player {
     let player = this.player;
     if (!player) {
-      player = this.store.client.createPlayer(this.guildID);
-      player.on('trackEnd', async () => {
-        if (!this.skipped) {
+      player = this.store.client.players.create(this.guildID);
+      player.on('trackEnd', async (_track, reason) => {
+        if (!this.skipped && (reason === 'finished' || reason === 'loadFailed')) {
           await this.next();
         }
         this.skipped = false;
@@ -133,9 +133,9 @@ export class Queue {
     return player;
   }
 
-  public destroyPlayer(): void {
+  public async destroyPlayer(): Promise<void> {
     if (this.player) {
-      this.store.client.destroyPlayer(this.guildID);
+      await this.store.client.players.destroy(this.guildID);
     }
   }
 
@@ -145,11 +145,12 @@ export class Queue {
     if (!np) return this.next();
 
     try {
-      this.player.setVolume(await this.getVolume());
-      await this.player.play(np.song as Song);
+      await this.player.setVolume(await this.getVolume());
+      await this.player.play(np.song.track);
     } catch (err) {
       Logger.error(err);
       await this.leave();
+      return false;
     }
 
     this.client.emit(
@@ -274,7 +275,7 @@ export class Queue {
 
   // connect to a voice channel
   public async connect(channelID: string): Promise<void> {
-    await this.player.connect(channelID, { deafened: true });
+    await this.player.voice.connect(channelID, { deafened: true });
   }
 
   // leave the voice channel
@@ -283,11 +284,11 @@ export class Queue {
       await deletePlayerEmbed(this);
     }
     if (this.client.leaveTimers[this.guildID]) {
-      clearTimeout(this.client.leaveTimers[this.player.guildId]);
-      delete this.client.leaveTimers[this.player.guildId];
+      clearTimeout(this.client.leaveTimers[this.guildID]);
+      delete this.client.leaveTimers[this.guildID];
     }
     if (!this.player) return;
-    await this.player.disconnect();
+    await this.player.voice.disconnect();
     await this.destroyPlayer();
     await this.setTextChannelID(null);
     await this.clear();
@@ -366,6 +367,10 @@ export class Queue {
     if (entry) {
       await this.refresh();
       return this.start(false);
+    }
+    if (this.player) {
+      if (this.player.playing) await this.player.stop();
+      this.client.emit('musicFinish', this);
     }
     return false;
   }

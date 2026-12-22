@@ -203,7 +203,7 @@ test('dashboard production wrapper guards Host and drains HTTP before exiting on
     'node:http': { createServer(fn) { listener = fn; return server; } }, next };
   const requireFixture = id => dependencies[id]; requireFixture.resolve = () => 'next';
   const environment = { ...env, DATABASE_URL: 'synthetic', NEXTAUTH_SECRET: 'synthetic',
-    DISCORD_CLIENT_ID: 'synthetic', DISCORD_CLIENT_SECRET: 'synthetic', DISCORD_TOKEN: 'synthetic' };
+    DISCORD_CLIENT_ID: 'synthetic', DISCORD_CLIENT_SECRET: 'synthetic', DISCORD_TOKEN: 'synthetic', GUILD_ID: 'synthetic', BOT_API_SECRET: 's'.repeat(32) };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docker/dashboard-start.cjs'), 'utf8'), {
     require: requireFixture, URL, Set, console: { log() {}, error() {} },
     process: { env: environment, on(event, fn) { signals[event] = fn; }, exit(code) { exits.push(code); } },
@@ -235,7 +235,7 @@ test('dashboard refuses to prepare or listen when its migration check fails', as
   const requireFixture = id => dependencies[id];
   requireFixture.resolve = () => 'next';
   const environment = { ...env, DATABASE_URL: 'synthetic', NEXTAUTH_SECRET: 'synthetic',
-    DISCORD_CLIENT_ID: 'synthetic', DISCORD_CLIENT_SECRET: 'synthetic', DISCORD_TOKEN: 'synthetic' };
+    DISCORD_CLIENT_ID: 'synthetic', DISCORD_CLIENT_SECRET: 'synthetic', DISCORD_TOKEN: 'synthetic', GUILD_ID: 'synthetic', BOT_API_SECRET: 's'.repeat(32) };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../docker/dashboard-start.cjs'), 'utf8'), {
     require: requireFixture, URL, Set, console: { error() {} },
     process: { env: environment, exit(code) { exits.push(code); } }

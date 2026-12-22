@@ -1,0 +1,30 @@
+{
+  "development": {
+    "botEnvFile": "C:/private/botlog-development/bot.env",
+    "dashboardEnvFile": "C:/private/botlog-development/dashboard.env",
+    "botImage": "sha256:REPLACE_WITH_REVIEWED_LOCAL_IMAGE_ID",
+    "dashboardImage": "sha256:REPLACE_WITH_REVIEWED_LOCAL_IMAGE_ID",
+    "redisImage": "sha256:REPLACE_WITH_REVIEWED_LOCAL_IMAGE_ID",
+    "inviteUrl": "https://discord.com/",
+    "database": {
+      "mode": "docker",
+      "image": "sha256:REPLACE_WITH_REVIEWED_POSTGRES_IMAGE_ID",
+      "major": 15,
+      "credentialsFile": "C:/private/botlog-development/postgres.env"
+    }
+  },
+  "production": {
+    "botEnvFile": "C:/private/botlog-production/bot.env",
+    "dashboardEnvFile": "C:/private/botlog-production/dashboard.env",
+    "botImage": "sha256:REPLACE_WITH_REVIEWED_LOCAL_IMAGE_ID",
+    "dashboardImage": "sha256:REPLACE_WITH_REVIEWED_LOCAL_IMAGE_ID",
+    "redisImage": "sha256:REPLACE_WITH_REVIEWED_LOCAL_IMAGE_ID",
+    "inviteUrl": "https://discord.com/",
+    "database": {
+      "mode": "docker",
+      "image": "sha256:REPLACE_WITH_REVIEWED_POSTGRES_IMAGE_ID",
+      "major": 15,
+      "credentialsFile": "C:/private/botlog-production/postgres.env"
+    }
+  }
+}

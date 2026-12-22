@@ -9,7 +9,7 @@ import { trpcNode } from "../trpc";
 export class MessageReactionAddListener extends Listener {
   public override async run(
     messageReaction: MessageReaction,
-    user: User
+    _user: User
   ): Promise<void> {
     if (messageReaction.partial) {
       try {
@@ -18,38 +18,22 @@ export class MessageReactionAddListener extends Listener {
         console.error(
           `Something went wrong when fetching the message: ${error}`
         );
+        return;
       }
     }
-    await messageReaction.message.channel.messages.fetch(messageReaction.message.id);
+    const message = await messageReaction.message.fetch();
+    if (!message.author) return;
+    const stars = message.reactions.cache.get("⭐");
+    if (!stars) return;
+    await stars.users.fetch();
+    const count = stars.users.cache.filter(voter => voter.id !== message.author.id).size;
+    if (count < 6) return;
 
-    const message = messageReaction.message;
-    let reactions = message.reactions.cache.get("⭐");
-    await reactions?.users.fetch();
-    let count = reactions?.users.cache.filter((u) => {
-      {
-        console.log(u.id);
-        return u.id != message.author?.id;
-      }
-    }).size;
-
-    count = count == undefined ? 0 : count;
-    if (count >= 6) {
-      const messageInStarboard =
-        await trpcNode.starboardMessage.getByMessageId.mutate({
-          messageId: message.id,
-        });
-
-      if (messageInStarboard.message.length == 0) {
-        await trpcNode.starboardMessage.create.mutate({
-          messageId: message.id,
-          channelId: message.channelId,
-        });
-
-        await trpcNode.user.addCash.mutate({
-          id: message.author!.id,
-          cash: 200,
-        });
-      }
-    }
+    await trpcNode.starboardMessage.award.mutate({
+      guildId: message.guildId ?? undefined,
+      messageId: message.id,
+      channelId: message.channelId,
+      userId: message.author.id,
+    });
   }
 }

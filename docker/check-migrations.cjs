@@ -1,15 +1,9 @@
-const fs = require('node:fs');
-const path = require('node:path');
 const { PrismaClient } = require('@prisma/client');
-
-class MigrationCheckError extends Error {}
+const { MigrationCheckError, readReleaseMigrations, validateMigrationHistory } = require('./migration-history.cjs');
 
 async function checkMigrations() {
   if (!process.env.DATABASE_URL?.trim()) throw new MigrationCheckError('DATABASE_URL is required for the migration check');
-  const directory = path.join(__dirname, '../prisma/migrations');
-  const expected = fs.readdirSync(directory, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && fs.existsSync(path.join(directory, entry.name, 'migration.sql')))
-    .map(entry => entry.name).sort();
+  const expected = readReleaseMigrations();
   if (expected.length === 0) throw new MigrationCheckError('No release migrations found');
 
   const prisma = new PrismaClient();
@@ -17,7 +11,7 @@ async function checkMigrations() {
     let migrations;
     try {
       migrations = await prisma.$queryRaw`
-        SELECT migration_name, finished_at IS NOT NULL AS finished
+        SELECT migration_name, checksum, finished_at IS NOT NULL AS finished
         FROM "_prisma_migrations"
         WHERE rolled_back_at IS NULL
       `;
@@ -28,12 +22,7 @@ async function checkMigrations() {
       throw new MigrationCheckError('Cannot read Prisma migration history. Check database connectivity and read access');
     }
 
-    if (migrations.some(migration => !migration.finished)) {
-      throw new MigrationCheckError('Prisma migration history contains an unfinished migration');
-    }
-    const applied = new Set(migrations.map(migration => migration.migration_name));
-    const missing = expected.filter(name => !applied.has(name));
-    if (missing.length > 0) throw new MigrationCheckError(`Required Prisma migrations are pending: ${missing.join(', ')}`);
+    validateMigrationHistory(expected, migrations);
   } finally {
     await prisma.$disconnect();
   }

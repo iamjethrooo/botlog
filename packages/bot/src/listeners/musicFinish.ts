@@ -17,7 +17,7 @@ export class MusicFinishListener extends Listener {
     const { client } = container;
     await deletePlayerEmbed(queue);
     if (skipped) return;
-    client.leaveTimers[queue.player.guildId] = setTimeout(async () => {
+    client.leaveTimers[queue.player.id] = setTimeout(async () => {
       if (channel) queue.client.emit('musicFinishNotify', channel);
       await queue.leave();
     }, inactivityTime());

@@ -10,7 +10,7 @@ export function guardApiRequest(req: Pick<NextApiRequest, 'headers' | 'method'>,
     external = new URL(env.NEXTAUTH_URL!);
     internal = new URL(env.API_INTERNAL_URL || env.NEXTAUTH_URL_INTERNAL || env.NEXTAUTH_URL!);
   } catch {
-    res.status(503).json({ error: 'Server URL configuration unavailable' });
+    res.status(503).json({ error: 'The dashboard server connection is not configured correctly. Contact an administrator.' });
     return false;
   }
   const host = req.headers.host;

@@ -1,99 +1,21 @@
-import { ApplyOptions } from "@sapphire/decorators";
-import { PaginatedFieldMessageEmbed } from "@sapphire/discord.js-utilities";
-import {
-  ApplicationCommandRegistry,
-  Command,
-  CommandOptions,
-} from "@sapphire/framework";
-import {
-  ChatInputCommandInteraction,
-  GuildMember,
-  Message,
-  EmbedBuilder,
-} from "discord.js";
-import { trpcNode } from "../../trpc";
+import { ApplyOptions } from '@sapphire/decorators';
+import { Command, type CommandOptions, type ApplicationCommandRegistry } from '@sapphire/framework';
+import type { ChatInputCommandInteraction, Message } from 'discord.js';
+import { trpcNode } from '../../trpc';
+import { pagedList } from '../../lib/pagedList';
 
-@ApplyOptions<CommandOptions>({
-  name: "inventory",
-  aliases: ["inv"],
-  description: "Displays the items in your inventory.",
-  preconditions: ["inBotChannel"],
-})
+async function showInventory(source: ChatInputCommandInteraction | Message) {
+  const user = 'user' in source ? source.user : source.author;
+  return pagedList(source, user.username + '’s inventory', async page => {
+    const result = await trpcNode.inventory.getPageByUserId.query({ userId: user.id, page });
+    return { lines: result.inventory.map(row => (row.item.emoji ?? '') + ' **' + row.item.name + ' × ' + row.amount + '**'), hasMore: result.hasMore };
+  });
+}
+@ApplyOptions<CommandOptions>({ name: 'inventory', aliases: ['inv'], description: 'View your inventory.', preconditions: ['GuildOnly', 'inBotChannel'] })
 export class InventoryCommand extends Command {
-  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
-    let userId = interaction.user.id;
-
-    let userInventory = await trpcNode.inventory.getDisplayByUserId.query({
-      userId: userId,
-    });
-
-    let inventoryFormatted: String[] = [];
-
-    for (const i of userInventory.inventory) {
-      inventoryFormatted.push(
-        `${i.item.emoji} **${i.item.name} x ${i.amount}** \n`
-      );
-    }
-
-    const baseEmbed = new EmbedBuilder()
-      .setColor((<GuildMember>interaction.member)!.displayHexColor)
-      .setAuthor({
-        name: `${interaction.user.username}'s Inventory`,
-        iconURL: interaction.user.displayAvatarURL(),
-      });
-    new PaginatedFieldMessageEmbed()
-      .setTitleField(" ")
-      .setTemplate(baseEmbed)
-      .setItems(
-        inventoryFormatted.length == 0
-          ? ["Your inventory is empty! :("]
-          : inventoryFormatted
-      )
-      .setItemsPerPage(10)
-      .make()
-      .run(interaction);
-  }
-
-  public override async messageRun(message: Message) {
-    let userId = message.author.id;
-
-    let userInventory = await trpcNode.inventory.getDisplayByUserId.query({
-      userId: userId,
-    });
-
-    let inventoryFormatted: String[] = [];
-
-    for (const i of userInventory.inventory) {
-      inventoryFormatted.push(
-        `${i.item.emoji} **${i.item.name} x ${i.amount}** \n`
-      );
-    }
-
-    const baseEmbed = new EmbedBuilder()
-      .setColor(message.member!.displayHexColor)
-      .setAuthor({
-        name: `${message.author.username}'s Inventory`,
-        iconURL: message.author.displayAvatarURL(),
-      });
-    new PaginatedFieldMessageEmbed()
-      .setTitleField(" ")
-      .setTemplate(baseEmbed)
-      .setItems(
-        inventoryFormatted.length == 0
-          ? ["Your inventory is empty! :("]
-          : inventoryFormatted
-      )
-      .setItemsPerPage(10)
-      .make()
-      .run(message);
-  }
-
-  public override registerApplicationCommands(
-    registery: ApplicationCommandRegistry
-  ): void {
-    registery.registerChatInputCommand({
-      name: this.name,
-      description: this.description,
-    });
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) { return showInventory(interaction); }
+  public override async messageRun(message: Message) { return showInventory(message); }
+  public override registerApplicationCommands(registry: ApplicationCommandRegistry) {
+    registry.registerChatInputCommand({ name: this.name, description: this.description });
   }
 }

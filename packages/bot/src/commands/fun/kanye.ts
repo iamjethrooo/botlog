@@ -1,3 +1,4 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
   ApplicationCommandRegistry,
@@ -5,14 +6,15 @@ import {
   CommandOptions
 } from '@sapphire/framework';
 import { CommandInteraction, EmbedBuilder, Message } from 'discord.js';
-import axios from 'axios';
+import axios from '../../lib/http';
 
 @ApplyOptions<CommandOptions>({
   name: 'kanye',
   description: 'Replies with a random Kanye quote'
 })
 export class KanyeCommand extends Command {
-  public override chatInputRun(interaction: CommandInteraction) {
+  public override async chatInputRun(interaction: CommandInteraction) {
+    await interaction.deferReply();
     axios
       .get('https://api.kanye.rest/?format=json')
       .then(async response => {
@@ -24,12 +26,12 @@ export class KanyeCommand extends Command {
           })
           .setDescription(quote)
           .setTimestamp();
-        return await interaction.reply({ embeds: [embed] });
+        return await interaction.editReply({ embeds: [embed] });
       })
       .catch(async error => {
-        console.error(error);
-        return await interaction.reply(
-          'Something went wrong when fetching a Kanye quote :('
+        console.error('External command request failed.');
+        return await interaction.editReply(
+          externalError(error, 'Kanye quote').message
         );
       });
   }
@@ -49,9 +51,9 @@ export class KanyeCommand extends Command {
         return await message.reply({ embeds: [embed] });
       })
       .catch(async error => {
-        console.error(error);
+        console.error('External command request failed.');
         return await message.reply(
-          'Something went wrong when fetching a Kanye quote :('
+          externalError(error, 'Kanye quote').message
         );
       });
   }

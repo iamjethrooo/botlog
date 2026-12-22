@@ -14,7 +14,7 @@ const Logo = ({ linkToHome = true }: { linkToHome?: boolean }) => {
   );
 
   return linkToHome ? (
-    <Link href="/"><a className={className}>{brand}</a></Link>
+    <Link legacyBehavior href="/"><a className={className}>{brand}</a></Link>
   ) : <span className={className}>{brand}</span>;
 };
 

@@ -1,8 +1,8 @@
-import { t } from "../trpc";
+import { botProcedure, t } from "../trpc";
 import { z } from "zod";
 
 export const settingRouter = t.router({
-  getByKeys: t.procedure
+  getByKeys: botProcedure
     .input(z.object({ keys: z.array(z.string().min(1)).min(1).max(5) }))
     .query(async ({ ctx, input }) => {
       return ctx.prisma.setting.findMany({
@@ -10,12 +10,12 @@ export const settingRouter = t.router({
         select: { settingKey: true, settingValue: true },
       });
     }),
-  getAll: t.procedure.query(async ({ ctx }) => {
+  getAll: botProcedure.query(async ({ ctx }) => {
     const all = await ctx.prisma.setting.findMany();
 
     return { all };
   }),
-  getByGuildId: t.procedure
+  getByGuildId: botProcedure
     .input(
       z.object({
         guildId: z.string(),
@@ -32,7 +32,7 @@ export const settingRouter = t.router({
 
       return settings;
     }),
-  getByKey: t.procedure
+  getByKey: botProcedure
     .input(
       z.object({
         key: z.string(),
@@ -51,7 +51,7 @@ export const settingRouter = t.router({
       });
       return value?.settingValue;
     }),
-  create: t.procedure
+  create: botProcedure
     .input(
       z.object({
         guildId: z.string(),

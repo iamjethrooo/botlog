@@ -23,23 +23,22 @@ export class SpamCommand extends Command {
         content: "You can't use that command here!",
       });
     }
-    fetch("https://www.reddit.com/r/CopyPastas/new.json?sort=top", {
+    await interaction.deferReply({ ephemeral: true });
+    return fetch("https://www.reddit.com/r/CopyPastas/new.json?sort=top", { ...({
       method: "GET",
-    })
+    }), timeout: 8000, size: 2000000 })
       .then((res) => res.json())
-      .then((json) => {
+      .then(async (json) => {
         const rand = Math.floor(Math.random() * json.data.dist);
         const split = splitMessage(json.data.children[rand].data.selftext);
         for (let s of split) {
-          (interaction.channel as TextChannel)!.send(s);
+          await (interaction.channel as TextChannel)!.send({ content: s, allowedMentions: { parse: [] } });
         }
-        return;
+        return interaction.editReply('Posted ' + split.length + ' message(s).');
       })
-      .catch((err) => {
-        interaction.reply("An error occured!");
-        return console.error(err);
+      .catch(() => {
+        return interaction.editReply('Botlog could not confirm delivery of every requested message. Check this channel before repeating the command to avoid duplicates.');
       });
-    return;
   }
 
   public override async messageRun(message: Message) {
@@ -49,21 +48,20 @@ export class SpamCommand extends Command {
     ) {
       return;
     }
-    fetch("https://www.reddit.com/r/copypasta/new.json?sort=top", {
+    return fetch("https://www.reddit.com/r/copypasta/new.json?sort=top", { ...({
       method: "GET",
-    })
+    }), timeout: 8000, size: 2000000 })
       .then((res) => res.json())
-      .then((json) => {
+      .then(async (json) => {
         const rand = Math.floor(Math.random() * json.data.dist);
         const split = splitMessage(json.data.children[rand].data.selftext);
         for (let s of split) {
-          (message.channel as TextChannel).send(s);
+          await (message.channel as TextChannel).send({ content: s, allowedMentions: { parse: [] } });
         }
         return;
       })
-      .catch((err) => {
-        message.reply("An error occured!");
-        return console.error(err);
+      .catch(() => {
+        return message.reply('Botlog could not confirm delivery of every requested message. Check this channel before repeating the command to avoid duplicates.');
       });
   }
 
@@ -90,8 +88,12 @@ function splitMessage(str: String) {
     if (currentLine.length + word.length + 1 <= MAX_LENGTH) {
       currentLine += (currentLine ? " " : "") + word;
     } else {
-      result.push(currentLine);
+      if (currentLine) result.push(currentLine);
       currentLine = word;
+      while (currentLine.length > MAX_LENGTH) {
+        result.push(currentLine.slice(0, MAX_LENGTH));
+        currentLine = currentLine.slice(MAX_LENGTH);
+      }
     }
   }
 

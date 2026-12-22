@@ -13,7 +13,9 @@ export default async function searchSong(
   let displayMessage = '';
   const { avatar, defaultAvatarURL, id, username } = user;
 
-  if (client.music.spotify.isSpotifyUrl(query)) {
+  if (/^https?:\/\/(?:open\.)?spotify\.com\//i.test(query)) {
+    if (!process.env.SPOTIFY_CLIENT_ID || !process.env.SPOTIFY_CLIENT_SECRET)
+      return ['Spotify search is not configured. Use a track URL or search text.', []];
     const item = await client.music.spotify.load(query);
     switch (item?.type) {
       case SpotifyItemType.Track:
@@ -67,7 +69,7 @@ export default async function searchSong(
     }
     return [displayMessage, tracks];
   } else {
-    const results = await client.music.rest.loadTracks(
+    const results = await client.music.loadTracks(
       /^https?:\/\//.test(query) ? query : `ytsearch:${query}`
     );
 
