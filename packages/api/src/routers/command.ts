@@ -1,10 +1,10 @@
+import { boundedArray } from '../boundedArray';
 import { t } from "../trpc";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import type {
-  APIGuildChannel,
+  RESTGetAPIGuildChannelsResult,
   APIRole,
-  ChannelType,
 } from "discord-api-types/v10";
 import { discordRequest } from "../discord";
 import { requireGuildManager } from "../guildAccess";
@@ -34,6 +34,7 @@ export const commandRouter = t.router({
     .query(async ({ ctx, input }) => {
       const { guildId } = input;
 
+      if (!ctx.botAuthenticated) await requireGuildManager(ctx, guildId);
       const guild = await ctx.prisma.guild.findUnique({
         where: {
           id: guildId,
@@ -45,7 +46,7 @@ export const commandRouter = t.router({
 
       if (!guild) {
         throw new TRPCError({
-          message: "Guild not found",
+          message: "Botlog has no saved settings for this server. Check the selected server and ask an administrator to review its setup.",
           code: "NOT_FOUND",
         });
       }
@@ -84,7 +85,7 @@ export const commandRouter = t.router({
       const registered = await resolveCommand(guildId, commandId, discord);
       const resolvedPath = commandPath(guildId, registered);
       const [channels, roles, command, permissions] = await Promise.all([
-        discordRequest<APIGuildChannel<ChannelType>[]>(`${api}/guilds/${guildId}/channels`,
+        discordRequest<RESTGetAPIGuildChannelsResult>(`${api}/guilds/${guildId}/channels`,
           { headers: { Authorization: `Bot ${token}` } }, "Fetching guild channels"),
         discordRequest<APIRole[]>(`${api}/guilds/${guildId}/roles`,
           { headers: { Authorization: `Bot ${token}` } }, "Fetching guild roles"),
@@ -115,12 +116,12 @@ export const commandRouter = t.router({
       z.object({
         guildId: z.string(),
         commandId: z.string(),
-        permissions: z.array(
+        permissions: boundedArray(
           z.object({
             id: z.string(),
             type: z.number(),
             permission: z.boolean(),
-          })
+          }), 100
         ),
         type: z.string(),
       })
@@ -180,7 +181,7 @@ export const commandRouter = t.router({
 
       return dashboardSettingsTransaction(ctx.prisma, async tx => {
         const guild = await tx.guild.findUnique({ where: { id: guildId } });
-        if (!guild) throw new TRPCError({ message: 'Guild not found', code: 'NOT_FOUND' });
+        if (!guild) throw new TRPCError({ message: 'Botlog has no saved settings for this server. Check the selected server and ask an administrator to review its setup.', code: 'NOT_FOUND' });
 
         const wasDisabled = guild.disabledCommands.includes(commandId);
         if (wasDisabled === status) return { updatedGuild: guild };

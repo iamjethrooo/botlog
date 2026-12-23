@@ -32,7 +32,7 @@ export class RerollCommand extends Command {
       return interaction.editReply({ embeds: [embed] });
     } catch (error) {
       console.error("Giveaway reroll failed", error);
-      return interaction.editReply("Could not reroll this giveaway. Check the ID and original channel.");
+      return interaction.editReply("Botlog could not complete the reroll. Check that the message ID belongs to a completed giveaway and that Botlog can access its original channel. Check for an updated result before retrying.");
     }
   }
 
@@ -43,7 +43,7 @@ export class RerollCommand extends Command {
       return channel.send({ embeds: [embed] });
     } catch (error) {
       console.error("Giveaway reroll failed", error);
-      return message.reply("Could not reroll this giveaway. Check the ID and original channel.");
+      return message.reply("Botlog could not complete the reroll. Check that the message ID belongs to a completed giveaway and that Botlog can access its original channel. Check for an updated result before retrying.");
     }
   }
 

@@ -1,4 +1,4 @@
-import { setTimeout } from '../../lib/lifecycle';
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
 import { ApplyOptions } from "@sapphire/decorators";
 import {
   ApplicationCommandRegistry,
@@ -7,7 +7,8 @@ import {
   container,
 } from "@sapphire/framework";
 import {
-  CommandInteraction,
+  ChatInputCommandInteraction,
+  DiscordAPIError,
   EmbedBuilder,
   Message,
   TextChannel,
@@ -20,114 +21,42 @@ import { trpcNode } from "../../trpc";
   description: "Sends a message to the starboard channel.",
 })
 export class SuperStarboardCommand extends Command {
-  public override async chatInputRun(interaction: CommandInteraction) {}
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source));
+  }
 
   public override async messageRun(message: Message) {
-    let userId = message.author.id;
-    let user = await trpcNode.user.getUserById.query({
-      id: userId,
-    });
-    const greenColor = await trpcNode.setting.getByKey.mutate({
-      key: "greenColor",
-    });
-    const redColor = await trpcNode.setting.getByKey.mutate({
-      key: "redColor",
-    });
-    const starboardCost = Number(
-      await trpcNode.setting.getByKey.mutate({
-        key: "starboardCost",
-      })
-    );
-    const starboardChannelId = await trpcNode.setting.getByKey.mutate({
-      key: "starboardChannelId",
-    });
+    return this.execute(messageContext(message));
+  }
 
-    const isMod = message.member!.permissions.has("Administrator");
-    const embed = new EmbedBuilder().setAuthor({
-      name: `${message.author.username}`,
-      iconURL: message.author.displayAvatarURL(),
-    });
-
-    if (!isMod) {
-      let insufficientFunds = user!.user!.cash < starboardCost;
-      console.log(insufficientFunds);
-      if (insufficientFunds) {
-        embed.setDescription(
-          `❌ You do not have enough money to send this message to the starboard channel!`
-        );
-        embed.setColor(`#${redColor}`);
-        return await (message.channel as TextChannel).send({ embeds: [embed] });
-      }
-    }
-
+  private async execute(message: CommandContext) {
+    if (!message.guild || !message.member) return message.reply('Use this command in a server.');
     const reference = await message.fetchReference();
-    if (reference) {
-      // Check if message exists in starboard
-      const messageIsInStarboard =
-        await trpcNode.starboardMessage.getByMessageId.mutate({
-          messageId: reference.id,
-        });
-
-      if (messageIsInStarboard.message.length != 0) {
-        embed
-          .setDescription(`❌ The message is already in the starboard channel!`)
-          .setColor(`#${redColor}`);
-      } else {
-        const { client } = container;
-        const guildId = reference.guildId;
-        const channelId = reference.channelId;
-        const referenceId = reference.id;
-
-        const starboardChannel = <TextChannel>(
-          client.channels.cache.get(String(starboardChannelId))
-        );
-        // Add to database
-        await trpcNode.starboardMessage.create.mutate({
-          messageId: reference.id,
-          channelId: reference.channelId,
-        });
-
-        const starboardEmbed = new EmbedBuilder()
-          .setAuthor({
-            name: `${reference.author.username}`,
-            iconURL: reference.author.displayAvatarURL(),
-          })
-          .setDescription(reference.content)
-          .setTimestamp(reference.createdAt)
-          .addFields({
-            name: "**Source**",
-            value: `[Jump!](https://discord.com/channels/${guildId}/${channelId}/${referenceId})`,
-          })
-          .setColor(`#ffdd78`);
-        if (reference.channel instanceof TextChannel) {
-          starboardEmbed.setFooter({
-            text: "#".concat(reference.channel.name),
-          });
-        }
-
-        starboardChannel.send({ embeds: [starboardEmbed] });
-
-        // Subtract funds
-        if (!isMod) {
-          await trpcNode.user.subtractCash.mutate({
-            id: userId,
-            cash: starboardCost,
-          });
-        }
-
-        embed
-          .setDescription(
-            `✅ The message has been sent to the starboard channel!`
-          )
-          .setColor(`#${greenColor}`);
+    if (reference.guildId !== message.guildId) return message.reply('Choose a message in this server.');
+    const destinationId = await trpcNode.setting.getByKey.mutate({ key: 'starboardChannelId' });
+    if (!destinationId) return message.reply('Configure the starboard channel first. No coins were charged.');
+    const destination = await container.client.channels.fetch(destinationId);
+    if (!(destination instanceof TextChannel) || destination.guildId !== message.guildId) return message.reply('The starboard channel is unavailable. No coins were charged.');
+    const payment = await trpcNode.economyPayment.prepareStarboard.mutate({ guildId: message.guildId!, userId: message.author.id,
+      sourceMessageId: reference.id, sourceChannelId: reference.channelId, free: message.member.permissions.has('Administrator') });
+    if (payment.status !== 'ready') return message.reply(payment.status === 'already' ? 'This message is already on the starboard.' : 'An earlier attempt exists. Check its delivery status in Coin recovery before trying another post.');
+    if (payment.channelId !== destination.id) return message.reply('The destination changed. Ask staff to review this pending payment.');
+    if (!(await trpcNode.economyPayment.beginStarboard.mutate({ id: payment.id })).claimed) return message.reply('This post already has a delivery attempt. Check Coin recovery.');
+    const embed = new EmbedBuilder().setAuthor({ name: reference.author.username, iconURL: reference.author.displayAvatarURL() })
+      .setDescription(reference.content.slice(0, 4096) || '(No text)').setTimestamp(reference.createdAt).setColor('#ffdd78')
+      .addFields({ name: 'Source', value: reference.url });
+    try {
+      const sent = await destination.send({ embeds: [embed], nonce: reference.id, enforceNonce: true, allowedMentions: { parse: [] } });
+      await trpcNode.recovery.progress.mutate({ id: payment.id, status: 'DONE', messageId: sent.id });
+      return message.reply('The message was posted to the starboard.');
+    } catch (error) {
+      if (error instanceof DiscordAPIError && error.status >= 400 && error.status < 500 && error.status !== 429) {
+        await trpcNode.economyPayment.refundStarboard.mutate({ id: payment.id });
+        return message.reply('Discord rejected the post. Any saved fee was refunded.');
       }
-
-      return await message
-        .reply({ embeds: [embed] })
-        .then((message) => setTimeout(() => message.delete(), 15000))
-        .then(message.delete);
+      await trpcNode.recovery.progress.mutate({ id: payment.id, status: 'UNCERTAIN', note: 'Inspect the starboard channel before making a correction. This post will not be automatically resent.' }).catch(() => {});
+      return message.reply('Botlog could not confirm the starboard post. Check the destination channel and Coin recovery before retrying to avoid a duplicate post or charge.');
     }
-    return;
   }
 
   public override registerApplicationCommands(
@@ -136,6 +65,14 @@ export class SuperStarboardCommand extends Command {
     registery.registerChatInputCommand({
       name: this.name,
       description: this.description,
+      options: [
+        {
+          "type": 3,
+          "name": "message-id",
+          "description": "ID of the message in this channel.",
+          "required": true
+        }
+      ],
     });
   }
 }

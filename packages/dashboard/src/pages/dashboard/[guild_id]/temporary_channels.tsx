@@ -1,3 +1,4 @@
+import { dashboardError } from '@bbc-bot/node/userErrors.cjs';
 import { useRouter } from 'next/router';
 import type { ReactElement } from 'react';
 import DashboardLayout from '../../../components/DashboardLayout';
@@ -24,19 +25,19 @@ const TemporaryChannelsDashboardPage: NextPageWithLayout = () => {
       await refreshSettings();
       toast.success('Temporary channels enabled');
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(dashboardError(error, "temporary_channels", false)),
   });
   const deleteHub = trpc.hub.delete.useMutation({
     onSuccess: async () => {
       await refreshSettings();
       toast.success('Temporary channels disabled');
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(dashboardError(error, "temporary_channels", false)),
   });
 
   if (isLoading) return <p className="status-panel" role="status">Loading settings…</p>;
   if (error || !data?.guild) {
-    return <p className="status-panel" role="alert">{error?.message ?? 'Server settings are unavailable.'}</p>;
+    return <p className="status-panel" role="alert">{(error ? dashboardError(error, "temporary_channels", false) : undefined) ?? 'Could not load server settings. Refresh before making changes.'}</p>;
   }
 
   const { hub, hubChannel } = data.guild;

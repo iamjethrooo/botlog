@@ -1,3 +1,4 @@
+import { dashboardError } from '@bbc-bot/node/userErrors.cjs';
 import { ReactElement } from 'react';
 import DashboardLayout from '../../../../../components/DashboardLayout';
 import { requirePageSession } from '../../../../../shared/get-server-session';
@@ -29,16 +30,16 @@ const CommandPage: NextPageWithLayout = () => {
   }
 
   if (ownerError || !ownership?.guild) {
-    return <div className="status-panel" role="alert">{ownerError?.message ?? 'Guild unavailable'}</div>;
+    return <div className="status-panel" role="alert">{(ownerError ? dashboardError(ownerError, "[command id]", false) : undefined) ?? 'Could not load this server. Check that you still have access, then refresh.'}</div>;
   }
 
   if (error || !data) {
-    return <div className="status-panel" role="alert">{error?.message ?? 'Command unavailable'}</div>;
+    return <div className="status-panel" role="alert">{(error ? dashboardError(error, "[command id]", false) : undefined) ?? 'Could not load this command. Refresh the command list and select it again.'}</div>;
   }
 
   return (
     <div>
-      <Link href={`/dashboard/${guildId}/commands`}><a className="text-sm font-medium text-indigo-200 hover:underline">← All commands</a></Link>
+      <Link legacyBehavior href={`/dashboard/${guildId}/commands`}><a className="text-sm font-medium text-indigo-200 hover:underline">← All commands</a></Link>
       <h1 className="page-title mt-4 break-words">/{data.command.name}</h1>
       <p className="muted mt-3 mb-6">Choose which roles can run this command.</p>
       <CommandPermissionsEditor key={`${guildId}/${commandId}`} guildId={guildId} commandId={commandId}

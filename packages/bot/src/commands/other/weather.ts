@@ -1,105 +1,43 @@
-import { ApplyOptions } from "@sapphire/decorators";
-import {
-  ApplicationCommandRegistry,
-  Args,
-  Command,
-  CommandOptions,
-} from "@sapphire/framework";
-import { CommandInteraction, Message, EmbedBuilder, TextChannel } from "discord.js";
+import { ApplyOptions } from '@sapphire/decorators';
+import { Command, type ApplicationCommandRegistry, type Args, type CommandOptions } from '@sapphire/framework';
+import { ApplicationCommandOptionType, EmbedBuilder, type ChatInputCommandInteraction, type Message } from 'discord.js';
+import fetch from 'node-fetch';
 
-const fetch = require("node-fetch");
-
-@ApplyOptions<CommandOptions>({
-  name: "weather",
-  description: "Know the weather!",
-})
-export class PingCommand extends Command {
-  public override async chatInputRun(interaction: CommandInteraction) {}
-
-  public override async messageRun(message: Message, args: Args) {
-    console.log(args);
-    const city = await args.rest("string").catch(() => "");
-    if (city === "") return (message.channel as TextChannel).send("Please provide a location.");
-    const randomColor = "000000".replace(/0/g, function () {
-      return (~~(Math.random() * 16)).toString(16);
-    });
-
-    fetch(
-      `http://api.openweathermap.org/data/2.5/weather?q=${city},ph&units=metric&appid=${process.env.WEATHER_API}`
-    )
-      .then((response: any) => response.json())
-      .then(async (json: any) => {
-        let embed;
-
-        const weathermoji: any = {
-          Clouds: "⛅️",
-          Rain: "☔️",
-          Haze: "🌫",
-          Thunderstorm: "⛈",
-          Sunny: "☀️",
-          Mist: "🌫",
-          Clear: "☀️",
-        };
-
-        if (json.cod === "404") {
-          embed = new EmbedBuilder()
-            .setTitle(`⚠️ Error`)
-            .setColor(`#${randomColor}`)
-            .setDescription(
-              `This city does not exist or there is no information available.`
-            )
-            .setTimestamp();
-        } else {
-          const currentWeather: any = json.weather[0].main;
-          embed = new EmbedBuilder()
-            .setTitle(`${json.name}, ${json.sys.country}`)
-            .setColor(`#${randomColor}`)
-            .setThumbnail(message!.guild!.iconURL()!)
-            .addFields(
-              {
-                name: `${weathermoji[currentWeather]} Forecast:`,
-                value: `${currentWeather}, ${json.weather[0].description}`,
-              },
-              {
-                name: `🌡️ Current:`,
-                value: `${json.main.temp} °C`,
-                inline: true,
-              },
-              {
-                name: `🌡️ Feels Like:`,
-                value: `${json.main.feels_like} °C`,
-                inline: true,
-              },
-              {
-                name: `🌬️ Wind:`,
-                value: `${json.wind.speed} km/h`,
-                inline: true,
-              },
-              {
-                name: `🧭 Direction:`,
-                value: `${json.wind.deg}°`,
-                inline: true,
-              },
-              {
-                name: `💧 Humidity`,
-                value: `${json.main.humidity}%`,
-                inline: true,
-              }
-            )
-            .setTimestamp();
-        }
-
-        return await (message.channel as TextChannel).send({ embeds: [embed] });
-      });
-    return;
+async function weather(city: string) {
+  if (!process.env.WEATHER_API) return { content: 'Weather is not configured. Ask the bot operator to add the weather API key.' };
+  const url = new URL('https://api.openweathermap.org/data/2.5/weather');
+  url.search = new URLSearchParams({ q: city + ',ph', units: 'metric', appid: process.env.WEATHER_API }).toString();
+  try {
+    const response = await fetch(url, { ...({ timeout: 8000 }), timeout: 8000, size: 2000000 });
+    if (response.status === 404) return { content: 'That location could not be found. Try a nearby city.' };
+    if (!response.ok) return { content: 'The weather service is unavailable. Try again later.' };
+    const data = await response.json() as { name: string; sys: { country: string }; weather: { main: string; description: string }[];
+      main: { temp: number; feels_like: number; humidity: number }; wind: { speed: number } };
+    if (!data.weather?.[0] || !data.main || !data.wind || !data.sys) throw Error('Invalid weather response');
+    return { embeds: [new EmbedBuilder().setTitle(data.name + ', ' + data.sys.country).setColor('#9096e6')
+      .setDescription(data.weather[0].description).addFields(
+        { name: 'Temperature', value: data.main.temp + ' °C', inline: true },
+        { name: 'Feels like', value: data.main.feels_like + ' °C', inline: true },
+        { name: 'Wind', value: Math.round(data.wind.speed * 3.6) + ' km/h', inline: true },
+        { name: 'Humidity', value: data.main.humidity + '%', inline: true }).setTimestamp()] };
+  } catch {
+    return { content: 'The weather service did not respond. Try again later.' };
   }
+}
 
-  public override registerApplicationCommands(
-    registery: ApplicationCommandRegistry
-  ): void {
-    registery.registerChatInputCommand({
-      name: this.name,
-      description: this.description,
-    });
+@ApplyOptions<CommandOptions>({ name: 'weather', description: 'Check the weather in a Philippine city.' })
+export class WeatherCommand extends Command {
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    await interaction.deferReply();
+    return interaction.editReply(await weather(interaction.options.getString('city', true)));
+  }
+  public override async messageRun(message: Message, args: Args) {
+    const city = await args.rest('string').catch(() => '');
+    return message.reply(city.trim() ? await weather(city) : { content: 'Please provide a city.' });
+  }
+  public override registerApplicationCommands(registry: ApplicationCommandRegistry) {
+    registry.registerChatInputCommand({ name: this.name, description: this.description, options: [
+      { type: ApplicationCommandOptionType.String, name: 'city', description: 'A Philippine city.', required: true },
+    ] });
   }
 }

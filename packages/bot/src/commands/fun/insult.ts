@@ -1,3 +1,4 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
   ApplicationCommandRegistry,
@@ -5,14 +6,15 @@ import {
   CommandOptions
 } from '@sapphire/framework';
 import { CommandInteraction, Message } from 'discord.js';
-import axios from 'axios';
+import axios from '../../lib/http';
 
 @ApplyOptions<CommandOptions>({
   name: 'insult',
   description: 'Replies with a mean insult'
 })
 export class InsultCommand extends Command {
-  public override chatInputRun(interaction: CommandInteraction) {
+  public override async chatInputRun(interaction: CommandInteraction) {
+    await interaction.deferReply();
     axios
       .get('https://evilinsult.com/generate_insult.php?lang=en&type=json')
       .then(async response => {
@@ -30,12 +32,12 @@ export class InsultCommand extends Command {
         //     text: 'Powered by evilinsult.com'
         //   });
         // return await interaction.reply({ embeds: [embed] });
-        return await interaction.reply(`\`` + insult + `\``);
+        return await interaction.editReply(`\`` + insult + `\``);
       })
       .catch(async error => {
-        console.error(error);
-        return await interaction.reply(
-          'Something went wrong when fetching an insult :('
+        console.error('External command request failed.');
+        return await interaction.editReply(
+          externalError(error, 'insult').message
         );
       });
   }
@@ -61,9 +63,9 @@ export class InsultCommand extends Command {
         return await message.reply(`\`` + insult + `\``);
       })
       .catch(async error => {
-        console.error(error);
+        console.error('External command request failed.');
         return await message.reply(
-          'Something went wrong when fetching an insult :('
+          externalError(error, 'insult').message
         );
       });
   }

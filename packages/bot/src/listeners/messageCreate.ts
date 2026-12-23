@@ -1,34 +1,9 @@
-// @ts-nocheck
 import { setTimeout } from '../lib/lifecycle';
 import { ApplyOptions } from "@sapphire/decorators";
 import { Listener, ListenerOptions, container } from "@sapphire/framework";
 import { Message, EmbedBuilder, PermissionFlagsBits } from "discord.js";
 import { trpcNode } from "../trpc";
-
-const picsOnlyChannels = [
-  "669514957938753558", // artworks
-  "800543054221541376", // mixtape
-  "669514986548232193", // snaps
-  "671669574961201157", // cosplays
-  "801677818760003594", // pics-only
-  "978228788561346571",
-  "1044996825754644670", // shorts
-];
-
-const noCashChannels = [
-  "682838969179832423",
-  "1064926572680847490",
-  "794833126270566411",
-  "794833143113973760",
-  "738754900992721028",
-  "993892178893996032",
-  "796684897594769418",
-  "670801689770590208",
-  // "674518870211559428", // Botlog
-  "674860915383992340",
-  "725110364773154896",
-  "1071650269416402965",
-];
+import { getServerRules } from '../lib/serverRules';
 
 @ApplyOptions<ListenerOptions>({
   event: "messageCreate",
@@ -41,10 +16,14 @@ export class MessageListener extends Listener {
     const { client } = container;
     const isBot = message.author.bot;
     if (isBot) return;
+    if (!('send' in message.channel)) return;
+    let rules: Awaited<ReturnType<typeof getServerRules>> | undefined;
+    try { rules = await getServerRules(message.guild.id); }
+    catch { console.error('Server rules unavailable; rewards and media moderation were skipped.'); }
 
     // No cache: each eligible message reads one fresh, bounded settings batch.
     // Serialize this user's award checks, preserving even a configured zero cooldown.
-    if (!noCashChannels.includes(message.channel.id) && message.member) {
+    if (rules && !rules.rewardExcludedChannelIds.includes(message.channel.id) && message.member) {
       const previous =
         this.awarding.get(message.author.id) ?? Promise.resolve();
       let release!: () => void;
@@ -88,6 +67,7 @@ export class MessageListener extends Listener {
 
         if (!message.member.roles.cache.has(settings.roleIdInmate)) {
           await trpcNode.user.claimMessageReward.mutate({
+            guildId: message.guild.id,
             messageId: message.id,
             userId: message.author.id,
             name: message.author.username,
@@ -107,14 +87,14 @@ export class MessageListener extends Listener {
     // Removes text messages in media-only channels.
     try {
       if (
-        picsOnlyChannels.includes(message.channel.id) &&
+        rules?.mediaOnlyChannelIds.includes(message.channel.id) &&
         message.member &&
         !message.member.permissions.has(PermissionFlagsBits.Administrator) &&
         message.attachments.size === 0 &&
         message.embeds.length === 0
       ) {
         const discussionChannel =
-          client.channels.cache.get("735804432985620521");
+          rules.mediaDiscussionChannelId && client.channels.cache.get(rules.mediaDiscussionChannelId);
         if (!discussionChannel || !("send" in discussionChannel)) {
           throw new Error("Media discussion channel unavailable");
         }
@@ -140,7 +120,7 @@ export class MessageListener extends Listener {
           )
           .setTimestamp(message.createdAt)
           .setColor(message.member.displayHexColor)
-          .setFooter({ text: "#".concat(message.channel.name) });
+          .setFooter({ text: "#".concat('name' in message.channel ? message.channel.name ?? 'channel' : 'channel') });
         if (message.reference) {
           embed.addFields({
             name: "Replied to:",
@@ -149,7 +129,7 @@ export class MessageListener extends Listener {
         }
         await message.delete();
         const notice = await message.channel.send(
-          "Don't chat here, please use the <#735804432985620521> channel above."
+          `Don't chat here, please use the <#${rules.mediaDiscussionChannelId}> channel above.`
         );
         setTimeout(() => {
           notice

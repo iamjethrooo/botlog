@@ -15,7 +15,7 @@ export class PlayerIsPlaying extends Precondition {
     interaction: CommandInteraction
   ): PreconditionResult {
     const { client } = container;
-    const player = client.music.players.get(interaction.guildId as string);
+    const player = client.music.players.resolve(interaction.guildId as string);
 
     if (!player) {
       return this.error({ message: 'There is nothing playing at the moment!' });

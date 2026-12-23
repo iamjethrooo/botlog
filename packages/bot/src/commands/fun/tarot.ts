@@ -1,3 +1,4 @@
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
     ApplicationCommandRegistry,
@@ -6,7 +7,7 @@ import {
     CommandOptions
 } from '@sapphire/framework';
 import { randomInt } from 'crypto';
-import { Collection, ColorResolvable, EmbedBuilder, CommandInteraction, Message, TextChannel, Guild, User } from 'discord.js';
+import { Collection, ColorResolvable, EmbedBuilder, ChatInputCommandInteraction, Message, TextChannel, Guild, User } from 'discord.js';
 
 interface TarotCardData {
     card_name: string;
@@ -447,11 +448,16 @@ export class TarotCommand extends Command {
         return ids.sort(() => Math.random() - 0.5).slice(0, 5);
     }
 
-    public override async chatInputRun(interaction: CommandInteraction) {
-    }
+    public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source, interaction.options.getString('reading') ?? 'card'));
+  }
 
     public override async messageRun(message: Message, args: Args) {
-        const subcommand = await args.pick('string').catch(() => 'card');
+    return this.execute(messageContext(message), await args.pick('string').catch(() => 'card'));
+  }
+
+  private async execute(message: CommandContext, subcommand: string) {
+
         let cards;
         let embed;
 
@@ -478,8 +484,29 @@ export class TarotCommand extends Command {
     ): void {
         registery.registerChatInputCommand({
             name: this.name,
-            description: this.description
-        });
+            description: this.description,
+      options: [
+        {
+          "type": 3,
+          "name": "reading",
+          "description": "Choose a card or reading.",
+          "required": false,
+          "choices": [
+            {
+              "name": "card",
+              "value": "card"
+            },
+            {
+              "name": "reading",
+              "value": "reading"
+            },
+            {
+              "name": "life",
+              "value": "life"
+            }
+          ]
+        }
+      ],});
     }
 }
 

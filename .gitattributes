@@ -1,0 +1,4 @@
+# Linux entrypoint and systemd files must also work from Windows checkouts.
+docker/postgres-init.sh text eol=lf
+docker/scheduling/*.service text eol=lf
+docker/scheduling/*.timer text eol=lf

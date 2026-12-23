@@ -6,7 +6,7 @@ const ts = require('typescript');
 const { initTRPC } = require('@trpc/server');
 const { PrismaClient } = require('@prisma/client');
 
-function loadRouters() {
+function loadRouters(guildId) {
   const t = initTRPC.create();
   const modules = new Map();
   function load(file) {
@@ -17,8 +17,17 @@ function loadRouters() {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     });
     new Function('exports', 'require', outputText)(exports, id => {
-      if (id === '../trpc') return { t };
+      if (id === './economyResult' || id === '../economyResult') return load('economyResult');
+      if (id === 'node:zlib') return require(id);
+      if (id === '../trpc') return { t, botProcedure: t.procedure };
       if (id === '../economy') return load('economy');
+      if (id === '../gameplayResponse') return load('gameplayResponse');
+      if (id === '../boundedArray') return load('boundedArray');
+      if (id === '../dashboardActivity') return load('dashboardActivity');
+      if (id === '../guildAccess') return load('guildAccess');
+      if (id === './discord') return { discordRequest: async (_url, request) => [{
+        id: guildId, permissions: request.headers.Authorization === 'Bearer administrator-fixture' ? '8' : '0',
+      }] };
       if (['zod', '@trpc/server'].includes(id)) return require(id);
       throw new Error('Unexpected fixture import: ' + id);
     });
@@ -27,6 +36,8 @@ function loadRouters() {
   }
   return {
     ...load('routers/user'), ...load('routers/robLog'), ...load('routers/holdupLog'),
+    ...load('routers/economyGame'), ...load('routers/economyPayment'), ...load('routers/starboardMessage'),
+    ...load('routers/economyReport'), ...load('routers/item'),
   };
 }
 
@@ -40,11 +51,13 @@ async function verifySchemaAudit(databaseUrl, explain) {
   });
   prisma.$on('query', query => queries.push(query));
   try {
-    const { userRouter, robLogRouter, holdupLogRouter } = loadRouters();
+    const event = id => String(100000000000000000n + BigInt(id));
+    const [guildId, leaderId, partnerId, victimId] = [20, 21, 22, 23].map(event);
+    const { userRouter, robLogRouter, holdupLogRouter, economyGameRouter, economyPaymentRouter, starboardMessageRouter,
+      economyReportRouter, itemRouter } = loadRouters(guildId);
     const user = userRouter.createCaller({ prisma });
     const rob = robLogRouter.createCaller({ prisma });
     const holdup = holdupLogRouter.createCaller({ prisma });
-    const event = id => String(100000000000000000n + BigInt(id));
     const settings = {
       startingCash: 150, minCashPerChat: 10, maxCashPerChat: 10, interval: 60,
       robChance: 1, robCooldown: 60, robMin: 20, robMax: 20, bodyguardDuration: 3600,
@@ -63,7 +76,7 @@ async function verifySchemaAudit(databaseUrl, explain) {
     assert.deepEqual(rewards.map(result => result.status).sort(), ['awarded', 'cooldown']);
     assert.equal(await balance('robber'), 160);
     const rewarded = await prisma.user.findUniqueOrThrow({ where: { discordId: 'robber' } });
-    assert.equal(rewarded.lastMessageRewardAt.getTime(), Number(rewarded.lastMessageDate));
+    assert.equal(rewarded.lastMessageRewardAt.getTime(), Number((await user.getUserById({ id: 'robber' })).user.lastMessageDate));
 
     await prisma.user.createMany({ data: ['victim', 'second-victim', 'third-victim', 'other-robber'].map(discordId => ({
       id: discordId, discordId, cash: 100,
@@ -91,6 +104,83 @@ async function verifySchemaAudit(databaseUrl, explain) {
     await prisma.setting.update({ where: { settingKey: 'interval' }, data: { settingValue: '0' } });
     await Promise.all([claim(7), claim(8)]);
     assert.equal(await balance('robber'), 200);
+
+    const game = economyGameRouter.createCaller({ prisma });
+    const payment = economyPaymentRouter.createCaller({ prisma });
+    const starboard = starboardMessageRouter.createCaller({ prisma });
+    await prisma.user.createMany({ data: [leaderId, partnerId, victimId].map(discordId => ({
+      discordId, id: discordId, cash: 101,
+    })) });
+    await prisma.guild.create({ data: { id: guildId, name: 'Settlement fixture', ownerDiscordId: leaderId } });
+    await prisma.setting.createMany({ data: Object.entries({
+      holdupBaseRate: 0.5, holdupAdditionalRate: 0, holdupBaseChance: 0, holdupAdditionalChance: 0,
+      holdupCooldown: 60, holdupMaxMembers: 5, heistBailRate: 0.5,
+      heistBaseRate: 1, heistAdditionalRate: 0, heistBaseChance: 1, heistAdditionalChance: 0,
+      heistCooldown: 0, heistMaxMembers: 5, heistJailTime: 60, heistReducedJailTime: 0,
+    }).map(([settingKey, value]) => ({ guildId, settingKey, settingValue: String(value) })) });
+    const holdupInput = { eventId: event(24), guildId, leaderId, playerIds: [leaderId, partnerId], victimId };
+    const [outcome, replay] = await Promise.all([game.settleHoldup(holdupInput), game.settleHoldup(holdupInput)]);
+    assert.deepEqual(outcome, replay);
+    assert.equal(outcome.total, 102);
+    assert.equal(await balance(leaderId), 50);
+    assert.equal(await balance(victimId), 203);
+    await assert.rejects(game.settleHoldup({ ...holdupInput, eventId: event(25) }), /cooldown/);
+    await prisma.user.update({
+      where: { discordId: leaderId }, data: { lastHeistAt: new Date(), jailDurationSeconds: 600 },
+    });
+    const bail = { guildId, userId: leaderId };
+    const releases = await Promise.all([payment.payBail(bail), payment.payBail(bail)]);
+    assert.deepEqual(releases, Array(2).fill({ status: 'paid', amount: 25, deliveryId: null }));
+    assert.equal(await balance(leaderId), 25);
+    assert.equal((await prisma.guild.findUniqueOrThrow({ where: { id: guildId } })).bank, 25);
+
+    const award = { messageId: event(26), channelId: event(27), userId: leaderId, guildId };
+    const rewardsForStars = await Promise.all([starboard.award(award), starboard.award(award)]);
+    assert.deepEqual(rewardsForStars.map(result => result.status).sort(), ['awarded', 'recorded']);
+    assert.equal(await balance(leaderId), 225);
+
+    const item = await prisma.item.create({ data: { name: 'Tracked purchase', buyPrice: 30, stock: 1 } });
+    await itemRouter.createCaller({ prisma }).purchase({ guildId, userId: leaderId, itemId: item.id, roleGiven: null });
+    const heistInput = { eventId: event(28), guildId, leaderId, playerIds: [leaderId, partnerId] };
+    const heist = await game.settleHeist(heistInput);
+    assert.equal(heist.total, 55);
+    assert.deepEqual(await game.settleHeist(heistInput), heist);
+    await user.subtractCash({ id: leaderId, cash: 10, guildId });
+    await user.transfer({ eventId: event(30), sourceId: leaderId, recipientId: partnerId, recipientName: 'Partner', amount: 5, guildId });
+
+    await assert.rejects(economyReportRouter.createCaller({ prisma, session: null }).weekly({ guildId }), { code: 'UNAUTHORIZED' });
+    const session = { user: { id: leaderId, discordId: leaderId } };
+    const report = economyReportRouter.createCaller({ prisma, session });
+    const account = await prisma.account.create({ data: {
+      userId: leaderId, providerAccountId: leaderId, provider: 'discord', type: 'oauth', access_token: 'member-fixture',
+    } });
+    await assert.rejects(report.weekly({ guildId }), { code: 'FORBIDDEN' });
+    await prisma.account.update({ where: { id: account.id }, data: { access_token: 'administrator-fixture' } });
+    const otherGuild = event(29);
+    await assert.rejects(report.weekly({ guildId: otherGuild }), { code: 'FORBIDDEN' });
+    await user.addCash({ id: partnerId, cash: 300, guildId: otherGuild });
+    const weekly = await report.weekly({ guildId });
+    assert.equal(weekly.bankBalance, 0);
+    assert.equal(weekly.weeks.length, 8);
+    assert.ok(weekly.firstRecorded);
+    const latest = weekly.weeks.at(-1);
+    assert.equal(latest.created, 200n);
+    assert.equal(latest.removed, 10n);
+    assert.equal(latest.bankIn, 55n);
+    assert.equal(latest.bankOut, 55n);
+    assert.equal(latest.sources.find(source => source.kind === 'shop_purchase').bankIn, 30n);
+    assert.equal(latest.sources.find(source => source.kind === 'heist').bankOut, 55n);
+    assert.equal(weekly.weeks[0].recorded, false);
+
+    const monday = new Date(latest.week + 'T00:00:00+08:00');
+    await prisma.economyFlow.create({ data: {
+      guildId, kind: 'wallet_adjustment', createdAt: new Date(monday.getTime() - 1),
+      supplyDelta: 2147483648n, bankDelta: 0n,
+    } });
+    const withBoundary = await report.weekly({ guildId });
+    assert.equal(withBoundary.weeks.at(-2).created, 2147483648n);
+    assert.equal(withBoundary.weeks.at(-1).created, 200n);
+    assert.equal(withBoundary.weeks.at(-2).partial, true);
 
     await prisma.guild.create({ data: { id: 'second-guild', name: 'Second', ownerDiscordId: 'fixture-discord' } });
     const register = (guildId, id) => prisma.tempChannel.upsert({

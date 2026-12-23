@@ -9,6 +9,7 @@ import type { AppProps } from 'next/app';
 import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { signInUrl } from '../shared/sign-in-url';
+import { UnsavedChangesProvider } from '../components/UnsavedChanges/UnsavedChanges';
 
 export type NextPageWithLayout = NextPage & {
   getLayout?: (page: ReactElement) => ReactNode;
@@ -40,7 +41,9 @@ const MyApp = ({ Component, pageProps }: AppPropsWithLayout) => {
     <SessionProvider session={pageProps.session} refetchInterval={pageProps.session ? 60 : 0}>
       <div className="min-h-screen">
         <ToastContainer theme={'dark'} toastClassName="p-4" />
-        {pageProps.session ? <PageSessionGuard>{page}</PageSessionGuard> : page}
+        <UnsavedChangesProvider>
+          {pageProps.session ? <PageSessionGuard>{page}</PageSessionGuard> : page}
+        </UnsavedChangesProvider>
       </div>
     </SessionProvider>
   );

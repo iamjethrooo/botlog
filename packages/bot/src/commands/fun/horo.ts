@@ -1,11 +1,14 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
 import { ApplyOptions } from '@sapphire/decorators';
+import fetch from 'node-fetch';
 import {
     ApplicationCommandRegistry,
     Command,
     CommandOptions,
     Args
 } from '@sapphire/framework';
-import { CommandInteraction, Message, TextChannel } from 'discord.js';
+import { ChatInputCommandInteraction, Message, TextChannel } from 'discord.js';
 const signs = [
     "aries",
     "taurus",
@@ -39,7 +42,7 @@ const chinese_signs = [
 const horo_styles = {
     "love": "https://www.horoscope.com/us/horoscopes/love/horoscope-love-daily-today.aspx?sign=",
     "daily": "https://www.horoscope.com/us/horoscopes/general/horoscope-general-daily-today.aspx?sign=",
-    "chinese": "http://www.horoscope.com/us/horoscopes/chinese/horoscope-chinese-daily-today.aspx?sign=",
+    "chinese": "https://www.horoscope.com/us/horoscopes/chinese/horoscope-chinese-daily-today.aspx?sign=",
 }
 
 const regex: RegExp[] = [
@@ -112,15 +115,20 @@ function capitalizeFirst(str: string): string {
 export class HoroCommand extends Command {
 
 
-    public override async chatInputRun(interaction: CommandInteraction) {
-    }
+    public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source, (interaction.options.getString('style') ?? 'daily') + ', ' + interaction.options.getString('sign', true)));
+  }
 
     public override async messageRun(message: Message, args: Args) {
-        let sign = await args.rest('string');
-        let horos = sign.split(", ")
-        let style = horos[0]
+    return this.execute(messageContext(message), await args.rest('string'));
+  }
+
+  private async execute(message: CommandContext, input: string) {
+        let sign = input;
+        let horos = sign.split(/,\s*/)
+        let style = horos[0].trim().toLowerCase()
         horos.shift()
-        sign = horos[0].toLowerCase()
+        sign = (horos[0] ?? style).trim().toLowerCase()
         if (style == "chinese") {
             if (chinese_signs.indexOf(sign) == -1) {
                 return await (message.channel as TextChannel).send(`The sign is not valid. Use: ${chinese_signs.join(", ")}`);
@@ -129,14 +137,14 @@ export class HoroCommand extends Command {
             let signNum = chinese_signs.indexOf(sign) + 1
             let uir = uri + signNum
 
-            const resp = await fetch(uir);
+            const resp = await fetch(uir, { timeout: 8000, size: 2000000 });
             const text = await resp.text();
 
             const msgMatch = text.match(regex[0]);
             const dateMatch = text.match(regex[1]);
 
             if (!msgMatch || !dateMatch) {
-                return await (message.channel as TextChannel).send("An error occurred while fetching the horoscope. Please try again later.");
+                return await (message.channel as TextChannel).send(externalError(undefined, 'horoscope').message);
             }
 
             let msg = msgMatch[0];
@@ -154,6 +162,8 @@ export class HoroCommand extends Command {
             if (signs.indexOf(sign) == -1) {
                 let month = sign.split("/")[0];
                 let day = sign.split("/")[1];
+                const date = new Date(Date.UTC(2000, Number(month) - 1, Number(day)));
+                if (!month || !day || date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return message.reply('Enter a valid zodiac sign or month/day.');
                 sign = signs[getZodiacSign(parseInt(month), parseInt(day))];
             }
 
@@ -161,14 +171,14 @@ export class HoroCommand extends Command {
             let signNum = signs.indexOf(sign) + 1
             let uir = uri + signNum
 
-            const resp = await fetch(uir);
+            const resp = await fetch(uir, { timeout: 8000, size: 2000000 });
             const text = await resp.text();
 
             const msgMatch = text.match(regex[0]);
             const dateMatch = text.match(regex[1]);
 
             if (!msgMatch || !dateMatch) {
-                return await (message.channel as TextChannel).send("An error occurred while fetching the horoscope. Please try again later.");
+                return await (message.channel as TextChannel).send(externalError(undefined, 'horoscope').message);
             }
 
             let msg = msgMatch[0];
@@ -190,7 +200,34 @@ export class HoroCommand extends Command {
     ): void {
         registery.registerChatInputCommand({
             name: this.name,
-            description: this.description
-        });
+            description: this.description,
+      options: [
+        {
+          "type": 3,
+          "name": "sign",
+          "description": "Zodiac sign, Chinese animal, or month/day.",
+          "required": true
+        },
+        {
+          "type": 3,
+          "name": "style",
+          "description": "Horoscope type.",
+          "required": false,
+          "choices": [
+            {
+              "name": "daily",
+              "value": "daily"
+            },
+            {
+              "name": "love",
+              "value": "love"
+            },
+            {
+              "name": "chinese",
+              "value": "chinese"
+            }
+          ]
+        }
+      ],});
     }
 }

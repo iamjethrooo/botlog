@@ -29,7 +29,7 @@ export class LyricsCommand extends Command {
     const { client } = container;
     let title = interaction.options.getString("title");
 
-    const player = client.music.players.get(interaction.guild!.id);
+    const player = client.music.players.resolve(interaction.guild!.id);
 
     await interaction.deferReply();
 
@@ -39,8 +39,8 @@ export class LyricsCommand extends Command {
           "Please provide a valid song name or start playing one and try again!"
         );
       }
-      //title = player.queue.current?.title as string;
-      title = "hi";
+      title = player.track?.info.title ?? null;
+      if (!title) return interaction.followUp('There is no current track. Provide a song title.');
     }
 
     try {
@@ -71,7 +71,7 @@ export class LyricsCommand extends Command {
     } catch (e) {
       Logger.error(e);
       return interaction.followUp(
-        "Something when wrong when trying to fetch lyrics :("
+        "Botlog could not retrieve lyrics. Check the song title or try again later."
       );
     }
   }

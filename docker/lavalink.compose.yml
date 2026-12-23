@@ -1,0 +1,42 @@
+# Separate audio project on the application's existing private Docker network.
+# Runtime paths must point outside the checkout; this file contains no secrets.
+services:
+  lavalink:
+    image: ${LAVALINK_IMAGE:?Reviewed immutable Lavalink image required}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file:
+      - path: ${LAVALINK_ENV_FILE:?Private Lavalink password env file required}
+        format: raw
+    environment:
+      JAVA_TOOL_OPTIONS: -Xmx512M
+    volumes:
+      - type: bind
+        source: ${LAVALINK_CONFIG_FILE:?Private Lavalink application.yml required}
+        target: /opt/Lavalink/application.yml
+        read_only: true
+      - type: bind
+        source: ${LAVALINK_YOUTUBE_PLUGIN_FILE:?Verified YouTube plugin JAR required}
+        target: /opt/Lavalink/plugins/youtube-plugin-1.18.2.jar
+        read_only: true
+    networks:
+      application:
+        aliases:
+          - lavalink
+    healthcheck:
+      test: [CMD-SHELL, 'curl --fail --silent --output /dev/null --header "Authorization: $$LAVALINK_SERVER_PASSWORD" http://127.0.0.1:2333/version']
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  application:
+    external: true
+    name: ${LAVALINK_NETWORK:?Existing environment-specific application network required}

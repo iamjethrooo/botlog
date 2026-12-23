@@ -222,13 +222,34 @@ test('session identity, OAuth expiry, missing account and reauthentication', asy
   assert.equal(await guards.getServerSession({ req: {}, res: {} }), null);
   const context = load('packages/api/src/createContext.ts', {
     'next-auth': { unstable_getServerSession: async () => expired },
-    '../../dashboard/src/pages/api/auth/[...nextauth]': { authOptions: opts }, './db/client': { prisma: f.prisma }
-  });
-  assert.equal((await context.createContext({ req: {}, res: {} })).session, null);
+    '../../dashboard/src/pages/api/auth/[...nextauth]': { authOptions: opts }, './db/client': { prisma: f.prisma },
+    './botAuth': load('packages/api/src/botAuth.ts', { 'node:crypto': require('node:crypto') }),
+  }, { process: { env } });
+  assert.equal((await context.createContext({ req: { headers: {} }, res: {} })).session, null);
   await login(f, opts);
   assert.equal((await opts.callbacks.session({ session: session(), user: f.state.users[0] })).error, undefined);
   f.state.accounts.length = 0;
   assert.equal((await opts.callbacks.session({ session: session(), user: f.state.users[0] })).error, 'DiscordTokenExpired');
+});
+
+test('tRPC context recognizes only the configured bot credential and keeps browser sessions separate', async () => {
+  const BOT_API_SECRET = 'synthetic-economy-credential-for-testing';
+  const browserSession = { user: { id: 'dashboard-user' } };
+  const context = load('packages/api/src/createContext.ts', {
+    'next-auth': { unstable_getServerSession: async () => browserSession },
+    '../../dashboard/src/pages/api/auth/[...nextauth]': { authOptions: {} },
+    './db/client': { prisma: {} },
+    './botAuth': load('packages/api/src/botAuth.ts', { 'node:crypto': require('node:crypto') }),
+  }, { process: { env: { BOT_API_SECRET } } });
+  const create = authorization => context.createContext({ req: { headers: { authorization } }, res: {} });
+  const bot = await create('Bearer ' + BOT_API_SECRET);
+  assert.equal(bot.botAuthenticated, true);
+  assert.equal(bot.session, null);
+  for (const header of [undefined, 'Bot ' + BOT_API_SECRET, 'Bearer wrong']) {
+    const browser = await create(header);
+    assert.equal(browser.botAuthenticated, false);
+    assert.equal(browser.session, browserSession);
+  }
 });
 test('page session guard redirects missing and expired sessions with the original destination', async () => {
   const fresh = { user: { id: 'user-id' } };
@@ -373,6 +394,7 @@ test('local launcher resolves Next from the dashboard workspace, without startin
     if (id === 'node:path') return path;
     if (id === '../packages/node/api-url.cjs') return { getApiUrl };
     if (id === 'dotenv') return { config() {} };
+    if (id === '../docker/runtime.cjs') return require('../docker/runtime.cjs');
     if (id === 'node:child_process') return { spawn(executable, args, options) { launched = { executable, args, options }; return { on() {} }; } };
     throw Error('Unexpected launcher import');
   }
@@ -384,21 +406,24 @@ test('local launcher resolves Next from the dashboard workspace, without startin
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'scripts/dashboard-local.cjs'), 'utf8'), {
     module, require: fixtureRequire, __dirname: path.join(root, 'scripts'), URL,
-    process: { argv: ['node', 'launcher', 'dev'], env: { NEXTAUTH_URL: origin }, execPath: 'fixture-node' }
+    process: { argv: ['node', 'launcher', 'dev'], env: { NEXTAUTH_URL: origin, GUILD_ID: 'fixture', BOT_API_SECRET: 's'.repeat(32) }, execPath: 'fixture-node' }
   });
   assert.equal(launched.options.cwd, dashboard);
   assert.equal(launched.args[0], path.join(dashboard, 'node_modules/next/dist/bin/next'));
-  assert.equal(launched.args.slice(1).join(' '), 'dev --hostname 127.0.0.1 --port 3001');
+  assert.equal(launched.args.slice(1).join(' '), 'dev --hostname 127.0.0.1 --port 3001 --webpack');
 });
 test('bot HTTP, shared Node batching and React server/browser choose the correct transport', async () => {
   const { initTRPC } = require('@trpc/server');
   const { createHTTPHandler } = require('@trpc/server/adapters/standalone');
   const superjson = require('superjson');
   const t = initTRPC.create({ transformer: superjson.default });
+  const BOT_API_SECRET = 'synthetic-economy-credential-for-testing';
+  const botAuth = load('packages/api/src/botAuth.ts', { 'node:crypto': require('node:crypto') });
   let calls = 0;
   const router = t.router({ ping: t.procedure.query(() => { calls++; return { ok: true }; }), write: t.procedure.mutation(() => { calls++; return 'written'; }) });
   const handler = createHTTPHandler({ router });
   const server = require('node:http').createServer((req, res) => {
+    assert.equal(botAuth.isBotRequest(req.headers.authorization, BOT_API_SECRET), calls < 2);
     assert.ok(req.url.startsWith('/api/trpc/')); req.url = req.url.replace('/api/trpc', ''); handler(req, res);
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -410,7 +435,9 @@ test('bot HTTP, shared Node batching and React server/browser choose the correct
       './lib/lifecycle': { isStopping: () => false, trackWork: p => p },
       dotenv: { config() {} }, path };
     for (const file of ['packages/bot/src/trpc.ts', 'packages/node/trpc.ts']) {
-      const client = load(file, deps, { __dirname: path.dirname(path.join(root, file)) }).trpcNode;
+      const client = load(file, deps, {
+        __dirname: path.dirname(path.join(root, file)), process: { env: { BOT_API_SECRET } },
+      }).trpcNode;
       assert.deepEqual(await client.ping.query(), { ok: true }); assert.equal(await client.write.mutate(), 'written');
     }
     let config;

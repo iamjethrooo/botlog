@@ -7,6 +7,7 @@ import {
   VoiceState,
 } from "discord.js";
 import { trpcNode } from "../../trpc";
+import { transferRoom } from '../../lib/roomControls';
 
 @ApplyOptions<ListenerOptions>({
   name: "voiceStateUpdate",
@@ -16,9 +17,25 @@ export class VoiceStateUpdateListener extends Listener {
     oldState: VoiceState,
     newState: VoiceState
   ): Promise<void> {
+    if (oldState.channelId && oldState.channelId !== newState.channelId && oldState.channel?.type === ChannelType.GuildVoice && oldState.channel.members.size > 0) {
+      const { tempChannel } = await trpcNode.hub.getTempChannelById.query({ channelId: oldState.channelId });
+      if (tempChannel?.ownerId === oldState.id && !tempChannel.ownershipPending) {
+        for (const member of oldState.channel.members.values()) {
+          if (member.user.bot) continue;
+          try { await transferRoom(oldState.channel, oldState.id, member.id); break; }
+          catch { /* A remaining member may already own another room. */ }
+        }
+      }
+    }
     const { guild: guildDB } = await trpcNode.guild.getGuild.query({
       id: newState.guild.id,
     });
+
+    // The last guest may leave after the owner. Clean up the tracked room then.
+    if (oldState.channelId && oldState.channelId !== newState.channelId && oldState.channel?.members.size === 0) {
+      const { tempChannel } = await trpcNode.hub.getTempChannelById.query({ channelId: oldState.channelId });
+      if (tempChannel) await deleteRegisteredChannel(oldState, tempChannel.id);
+    }
 
     // now user is in hub channel, create him a new voice channel and move him there
     if (newState.channelId) {
@@ -105,6 +122,7 @@ export class VoiceStateUpdateListener extends Listener {
 async function deleteRegisteredChannel(state: VoiceState, channelId: string) {
   try {
     const channel = await state.guild.channels.fetch(channelId);
+    if (channel?.isVoiceBased() && channel.members.size > 0) return;
     if (channel) await channel.delete();
   } catch (error) {
     // Discord can report that the tracked channel was already removed.

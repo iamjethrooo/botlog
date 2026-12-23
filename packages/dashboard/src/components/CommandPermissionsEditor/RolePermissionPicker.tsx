@@ -1,4 +1,5 @@
 import type { PermissionRole } from '@bbc-bot/api/src/commandPermissions';
+import { useState } from 'react';
 
 export function RolePermissionPicker({ roles, allRoles, open, onToggle, onSelect, onRemove }: {
   roles: PermissionRole[];
@@ -9,7 +10,9 @@ export function RolePermissionPicker({ roles, allRoles, open, onToggle, onSelect
   onRemove: (id: string) => void;
 }) {
   const selectedIds = new Set(roles.map(role => role.id));
+  const [search, setSearch] = useState('');
   const availableRoles = allRoles.filter(role => !selectedIds.has(role.id) && role.name !== '@everyone');
+  const matchingRoles = availableRoles.filter(role => role.name.toLowerCase().includes(search.trim().toLowerCase()));
 
   return (
     <div className="mt-4 grid gap-3">
@@ -34,12 +37,14 @@ export function RolePermissionPicker({ roles, allRoles, open, onToggle, onSelect
       </div>
       {open ? (
         <div className="max-h-56 overflow-auto rounded-lg border border-white/10 bg-[#10121c] p-2">
-          {availableRoles.length ? availableRoles.map(role => (
-            <button type="button" onClick={() => onSelect(role)}
+          <input className="field mb-2 w-full" type="search" aria-label="Search available roles" placeholder="Search roles by name"
+            value={search} onChange={event => setSearch(event.target.value)} />
+          {matchingRoles.length ? matchingRoles.map(role => (
+            <button type="button" onClick={() => { setSearch(''); onSelect(role); }}
               className="block w-full break-words rounded-md px-3 py-2 text-left text-sm text-slate-100 hover:bg-white/10 focus-visible:outline-offset-[-2px]" key={role.id}>
               {role.name}
             </button>
-          )) : <p className="muted px-3 py-2">No more roles to add.</p>}
+          )) : <p className="muted px-3 py-2">{availableRoles.length ? 'No matching roles.' : 'No more roles to add.'}</p>}
         </div>
       ) : null}
     </div>

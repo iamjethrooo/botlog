@@ -17,10 +17,14 @@ export const trpcNode = createTRPCProxyClient<AppRouter>({
   links: [
     httpLink({
       url: getApiUrl(),
+      headers: () => {
+        const secret = process.env.BOT_API_SECRET;
+        return secret ? { authorization: `Bearer ${secret}` } : {};
+      },
       fetch: (url, options) => {
         if (isStopping()) return Promise.reject(new Error('Bot is stopping'));
         return trackWork(fetch(url, {
-          ...options, timeout: 10000
+          ...options, redirect: 'error', timeout: 10000
         } as import('node-fetch').RequestInit));
       }
     })

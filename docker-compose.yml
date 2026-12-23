@@ -52,6 +52,7 @@ services:
       REDIS_DB: "0"
       REDIS_PASSWORD: ""
       BOT_DATA_DIR: /app/packages/bot/data
+      BOT_HEALTH_HOST: 0.0.0.0
       LOG_TO_CONSOLE_ONLY: "true"
     volumes:
       - bot_data:/app/packages/bot/data

@@ -23,7 +23,7 @@ export class VaporWaveCommand extends Command {
   public override async chatInputRun(interaction: CommandInteraction) {
     const { client } = container;
 
-    const player = client.music.players.get(
+    const player = client.music.players.resolve(
       interaction.guild!.id
     ) as Player<Node>;
 
@@ -44,7 +44,7 @@ export class VaporWaveCommand extends Command {
           tremolo: undefined
         };
 
-    await player.setFilters();
+    await player.setFilters(player.filters);
     return await interaction.reply(
       `Vaporwave ${player.vaporwave ? 'enabled' : 'disabled'}`
     );

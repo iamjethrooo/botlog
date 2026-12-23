@@ -1,3 +1,4 @@
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
 import { ApplyOptions } from "@sapphire/decorators";
 import {
   ApplicationCommandRegistry,
@@ -5,7 +6,7 @@ import {
   Command,
   CommandOptions,
 } from "@sapphire/framework";
-import { CommandInteraction, Message, EmbedBuilder } from "discord.js";
+import { ChatInputCommandInteraction, Message, EmbedBuilder } from "discord.js";
 import { trpcNode } from "../../trpc";
 
 @ApplyOptions<CommandOptions>({
@@ -14,9 +15,15 @@ import { trpcNode } from "../../trpc";
   preconditions: ["inBotChannel", "userIsAdmin"],
 })
 export class TakeBankCommand extends Command {
-  public override async chatInputRun(interaction: CommandInteraction) {}
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source, interaction.options.getInteger('amount', true)));
+  }
 
   public override async messageRun(message: Message, args: Args) {
+    return this.execute(messageContext(message), await args.pick("integer"));
+  }
+
+  private async execute(message: CommandContext, amount: number) {
     const coinEmoji = await trpcNode.setting.getByKey.mutate({
       key: "coinEmoji",
     });
@@ -24,7 +31,7 @@ export class TakeBankCommand extends Command {
       key: "greenColor",
     });
     try {
-      let amount = await args.pick("integer").catch(() => 0);
+
 
       await trpcNode.guild.subtractFromBank.mutate({
         id: message!.guildId!,
@@ -41,8 +48,7 @@ export class TakeBankCommand extends Command {
         .setColor(`#${greenColor}`);
       return await message.reply({ embeds: [embed] });
     } catch (error) {
-      console.log(error);
-      return;
+      throw new Error('Botlog could not confirm the bank adjustment. Check coin history before repeating it to avoid applying it twice.');
     }
   }
 
@@ -52,6 +58,16 @@ export class TakeBankCommand extends Command {
     registery.registerChatInputCommand({
       name: this.name,
       description: this.description,
+      options: [
+        {
+          "type": 4,
+          "name": "amount",
+          "description": "Coins to remove; signed amounts are supported.",
+          "required": true,
+          "min_value": -2147483647,
+          "max_value": 2147483647
+        }
+      ],
     });
   }
 }

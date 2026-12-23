@@ -25,7 +25,7 @@ function signInErrorMessage(error: string | undefined) {
     case 'configuration':
       return 'Discord sign-in is temporarily unavailable. Try again later.';
     default:
-      return 'We couldn’t finish signing you in. Try connecting to Discord again.';
+      return 'Discord sign-in could not finish. Start sign-in again. If it continues, contact an administrator.';
   }
 }
 
@@ -39,7 +39,7 @@ export default function SignInPage({ callbackUrl, errorMessage }: SignInProps) {
     try {
       await signIn('discord', { callbackUrl });
     } catch {
-      setMessage('We couldn’t connect to Discord. Check your connection and try again.');
+      setMessage('Botlog could not start Discord sign-in. Check your connection and try again.');
     } finally {
       setIsConnecting(false);
     }

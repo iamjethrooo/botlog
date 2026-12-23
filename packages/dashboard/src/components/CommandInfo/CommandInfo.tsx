@@ -1,3 +1,4 @@
+import { dashboardError } from '@bbc-bot/node/userErrors.cjs';
 import { Switch } from '@headlessui/react';
 import Link from 'next/link';
 import { trpc } from '../../utils/trpc';
@@ -25,7 +26,7 @@ const CommandInfo = ({
       utils.guild.getGuildAndUser.invalidate({ id: input.guildId }),
       utils.guild.getRecentActivity.invalidate({ guildId: input.guildId })
     ]),
-    onError: error => toast.error(error.message)
+    onError: error => toast.error(dashboardError(error, "Command Info", false))
   });
 
   return (
@@ -40,7 +41,7 @@ const CommandInfo = ({
         ) : null}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3">
-        <Link href={`/dashboard/${guildId}/commands/${commandId}`}>
+        <Link legacyBehavior href={`/dashboard/${guildId}/commands/${commandId}`}>
           <a className="button" aria-label={`Edit /${name} permissions`}>Edit permissions</a>
         </Link>
         {toggleSupported ? <Switch

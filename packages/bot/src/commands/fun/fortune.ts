@@ -1,3 +1,4 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
   ApplicationCommandRegistry,
@@ -5,16 +6,17 @@ import {
   CommandOptions
 } from '@sapphire/framework';
 import { CommandInteraction, EmbedBuilder, Message } from 'discord.js';
-import axios from 'axios';
+import axios from '../../lib/http';
 
 @ApplyOptions<CommandOptions>({
   name: 'fortune',
   description: 'Replies with a fortune cookie tip!'
 })
 export class FortuneCommand extends Command {
-  public override chatInputRun(interaction: CommandInteraction) {
+  public override async chatInputRun(interaction: CommandInteraction) {
+    await interaction.deferReply();
     axios
-      .get('http://yerkee.com/api/fortune')
+      .get('https://yerkee.com/api/fortune')
       .then(async response => {
         const tip: string = response.data.fortune;
         const embed = new EmbedBuilder()
@@ -24,19 +26,19 @@ export class FortuneCommand extends Command {
           })
           .setDescription(tip)
           .setTimestamp();
-        return await interaction.reply({ embeds: [embed] });
+        return await interaction.editReply({ embeds: [embed] });
       })
       .catch(async error => {
-        console.error(error);
-        return await interaction.reply(
-          'Something went wrong when fetching a fortune cookie :('
+        console.error('External command request failed.');
+        return await interaction.editReply(
+          externalError(error, 'fortune').message
         );
       });
   }
 
   public override async messageRun(message: Message) {
     axios
-      .get('http://yerkee.com/api/fortune')
+      .get('https://yerkee.com/api/fortune')
       .then(async response => {
         const tip: string = response.data.fortune;
         const embed = new EmbedBuilder()
@@ -49,9 +51,9 @@ export class FortuneCommand extends Command {
         return await message.reply({ embeds: [embed] });
       })
       .catch(async error => {
-        console.error(error);
+        console.error('External command request failed.');
         return await message.reply(
-          'Something went wrong when fetching a fortune cookie :('
+          externalError(error, 'fortune').message
         );
       });
   }

@@ -1,6 +1,6 @@
 FROM node:22-bookworm AS build
 WORKDIR /app
-# canvas 2 uses a native build on Node 22; build and runtime both use glibc.
+# Native image dependencies use glibc in both build and runtime stages.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 make g++ pkg-config libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev \
     && rm -rf /var/lib/apt/lists/*

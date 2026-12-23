@@ -1,0 +1,1 @@
+ALTER TABLE "ColorRoleClaim" ALTER COLUMN "itemId" DROP NOT NULL;

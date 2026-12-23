@@ -45,7 +45,7 @@ export class ActivityCommand extends Command {
         reason: "Activity command generated invite",
       });
     } catch (err) {
-      return await interaction.reply(`Something went wrong!`);
+      return await interaction.reply(`Botlog could not create an invite for this voice channel. Check its Create Invite permission and try again.`);
     }
 
     return await interaction.reply(

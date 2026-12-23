@@ -1,3 +1,4 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
   ApplicationCommandRegistry,
@@ -5,7 +6,7 @@ import {
   CommandOptions
 } from '@sapphire/framework';
 import { CommandInteraction, Message } from 'discord.js';
-import axios from 'axios';
+import axios from '../../lib/http';
 
 @ApplyOptions<CommandOptions>({
   name: 'motivation',
@@ -13,7 +14,8 @@ import axios from 'axios';
   description: 'Replies with a motivational quote!'
 })
 export class MotivationCommand extends Command {
-  public override chatInputRun(interaction: CommandInteraction) {
+  public override async chatInputRun(interaction: CommandInteraction) {
+    await interaction.deferReply();
     axios
       .get('https://type.fit/api/quotes')
       .then(async response => {
@@ -29,12 +31,12 @@ export class MotivationCommand extends Command {
         //   .setDescription(`*"${randomQuote.text}*"\n\n-${randomQuote.author}`)
         //   .setTimestamp();
         // return await interaction.reply({ embeds: [embed] });
-        return await interaction.reply(`*"${randomQuote.text}*"\n\n-${randomQuote.author}`);
+        return await interaction.editReply(`*"${randomQuote.text}*"\n\n-${randomQuote.author}`);
       })
       .catch(async error => {
-        console.error(error);
-        return await interaction.reply(
-          'Something went wrong when fetching a motivational quote :('
+        console.error('External command request failed.');
+        return await interaction.editReply(
+          externalError(error, 'motivational quote').message
         );
       });
   }
@@ -58,9 +60,9 @@ export class MotivationCommand extends Command {
         return await message.reply(`*"${randomQuote.text}*"\n\n-${randomQuote.author}`);
       })
       .catch(async error => {
-        console.error(error);
+        console.error('External command request failed.');
         return await message.reply(
-          'Something went wrong when fetching a motivational quote :('
+          externalError(error, 'motivational quote').message
         );
       });
   }

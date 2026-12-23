@@ -1,149 +1,34 @@
-import { ApplyOptions } from "@sapphire/decorators";
-import {
-  ApplicationCommandRegistry,
-  Command,
-  CommandOptions,
-  Args,
-  container,
-} from "@sapphire/framework";
-import {
-  CommandInteraction,
-  Message,
-  EmbedBuilder,
-  ApplicationCommandOptionType,
-} from "discord.js";
-import { trpcNode } from "../../trpc";
+import { ApplyOptions } from '@sapphire/decorators';
+import { Command, type CommandOptions, type ApplicationCommandRegistry, type Args } from '@sapphire/framework';
+import { ApplicationCommandOptionType, type ChatInputCommandInteraction, type Message } from 'discord.js';
+import { adjustStaffWallets, adjustmentSummary } from '../../lib/staffWallet';
 
-@ApplyOptions<CommandOptions>({
-  name: "give",
-  description: "Give coins to a user.",
-  preconditions: ["inBotChannel", "userIsAdmin"],
-})
+@ApplyOptions<CommandOptions>({ name: 'give', description: 'Give coins to a user or role.', preconditions: ['GuildOnly', 'inBotChannel', 'userIsAdmin'] })
 export class GiveCommand extends Command {
-  public override async chatInputRun(interaction: CommandInteraction) {}
-
-  public override async messageRun(message: Message, args: Args) {
-    let amount = await args.pick("integer").catch(() => 0);
-    const coinEmoji = await trpcNode.setting.getByKey.mutate({
-      key: "coinEmoji",
-    });
-    const startingCash = await trpcNode.setting.getByKey.mutate({
-      key: "startingCash",
-    });
-    // Give cash to a user
-    if (message.mentions.users.size == 1) {
-      console.log(message.mentions.users!.first()!.id);
-      let id = message.mentions.users!.first()!.id;
-      try {
-        // Check if user exists in database
-        let user = await trpcNode.user.getUserById.query({
-          id: id,
-        });
-
-        if (user.user == null) {
-          await trpcNode.user.create.mutate({
-            id: id,
-            name: message.author.username,
-          });
-          await trpcNode.user.addCash.mutate({
-            id: id,
-            cash: Number(startingCash) + amount,
-          });
-        } else {
-          await trpcNode.user.addCash.mutate({
-            id: id,
-            cash: amount,
-          });
-        }
-
-        const embed = new EmbedBuilder()
-          .setAuthor({
-            name: `${message.author.username}`,
-            iconURL: message.author.displayAvatarURL(),
-          })
-          .setDescription(`Gave <@${id}> ${coinEmoji}${String(amount)}.`)
-          .setTimestamp(message.createdAt)
-          .setColor(message.member!.displayHexColor);
-        return await message.reply({ embeds: [embed] });
-      } catch (error) {
-        console.log(error);
-        return;
-      }
-    }
-    // Give cash to a role
-    else if (message.mentions.roles) {
-      let id = message.mentions.roles.first()!.id;
-
-      const { client } = container;
-      const guild = client.guilds.cache.get(message.guildId!);
-      try {
-        guild!.members.fetch().then((members) =>
-          members.forEach(async (member) => {
-            if (member.roles.cache.some((role) => role.id == id)) {
-              //
-
-              // Check if user exists in database
-              let user = await trpcNode.user.getUserById.query({
-                id: member.user.id,
-              });
-
-              if (user.user == null) {
-                await trpcNode.user.create.mutate({
-                  id: member.user.id,
-                  name: message.author.username,
-                });
-                await trpcNode.user.addCash.mutate({
-                  id: member.user.id,
-                  cash: Number(startingCash) + amount,
-                });
-              } else {
-                await trpcNode.user.addCash.mutate({
-                  id: member.user.id,
-                  cash: amount,
-                });
-              }
-            }
-          })
-        );
-
-        const embed = new EmbedBuilder()
-          .setAuthor({
-            name: `${message.author.username}`,
-            iconURL: message.author.displayAvatarURL(),
-          })
-          .setDescription(`Gave <@&${id}> ${coinEmoji}${String(amount)}.`)
-          .setTimestamp(message.createdAt)
-          .setColor(message.member!.displayHexColor);
-        return await message.reply({ embeds: [embed] });
-      } catch (error) {
-        console.log(error);
-        return;
-      }
-    }
-
-    return;
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    await interaction.deferReply({ ephemeral: true });
+    const user = interaction.options.getUser('user');
+    const role = interaction.options.getRole('role');
+    if (Boolean(user) === Boolean(role)) return interaction.editReply('Choose exactly one user or role.');
+    const targets = user ? [user] : [...(await interaction.guild!.members.fetch()).filter(member => member.roles.cache.has(role!.id)).values()].map(member => member.user);
+    const amount = interaction.options.getInteger('amount', true);
+    const result = await adjustStaffWallets(targets, amount, interaction.id, interaction.guildId!, interaction.user.id);
+    return interaction.editReply({ content: adjustmentSummary(result, amount).slice(0, 2000), allowedMentions: { parse: [] } });
   }
-
-  public override registerApplicationCommands(
-    registery: ApplicationCommandRegistry
-  ): void {
-    registery.registerChatInputCommand({
-      name: this.name,
-      description: this.description,
-      options: [
-        {
-          type: ApplicationCommandOptionType.User,
-          required: true,
-          name: "user",
-          description: `Who do you want to give coins to?`,
-        },
-        {
-          type: ApplicationCommandOptionType.Integer,
-          required: true,
-          name: "amount",
-          description: "How many coins do you want to give?",
-        },
-      ],
-    });
+  public override async messageRun(message: Message, args: Args) {
+    const amount = (await args.pick('integer'));
+    if (message.mentions.users.size + message.mentions.roles.size !== 1) return message.reply('Mention exactly one user or role.');
+    const user = message.mentions.users.first();
+    const role = message.mentions.roles.first();
+    const targets = user ? [user] : [...(await message.guild!.members.fetch()).filter(member => member.roles.cache.has(role!.id)).values()].map(member => member.user);
+    const result = await adjustStaffWallets(targets, amount, message.id, message.guildId!, message.author.id);
+    return message.reply({ content: adjustmentSummary(result, amount).slice(0, 2000), allowedMentions: { parse: [] } });
+  }
+  public override registerApplicationCommands(registry: ApplicationCommandRegistry) {
+    registry.registerChatInputCommand({ name: this.name, description: this.description, options: [
+      { type: ApplicationCommandOptionType.Integer, name: 'amount', description: 'Coins to add; negative values reverse the adjustment.', required: true, min_value: -2147483647, max_value: 2147483647 },
+      { type: ApplicationCommandOptionType.User, name: 'user', description: 'The member to update.' },
+      { type: ApplicationCommandOptionType.Role, name: 'role', description: 'Update every member with this role.' },
+    ] });
   }
 }

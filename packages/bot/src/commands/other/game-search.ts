@@ -1,3 +1,4 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
 import { ApplyOptions } from "@sapphire/decorators";
 import {
   ApplicationCommandRegistry,
@@ -10,7 +11,7 @@ import {
   EmbedBuilder,
 } from "discord.js";
 import { PaginatedMessage } from "@sapphire/discord.js-utilities";
-import axios from "axios";
+import axios from '../../lib/http';
 require("dotenv").config();
 
 @ApplyOptions<CommandOptions>({
@@ -19,8 +20,9 @@ require("dotenv").config();
 })
 export class GameSearchCommand extends Command {
   public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    await interaction.deferReply();
     if (!process.env.RAWG_API)
-      return await interaction.reply(
+      return await interaction.editReply(
         ":x: Command is Disabled - Missing API Key"
       );
     const title = interaction.options.getString("game", true);
@@ -29,7 +31,7 @@ export class GameSearchCommand extends Command {
     try {
       var data = await this.getGameDetails(filteredTitle);
     } catch (error: any) {
-      return await interaction.reply(<string>error);
+      return await interaction.editReply(<string>error);
     }
 
     const PaginatedEmbed = new PaginatedMessage();
@@ -205,11 +207,11 @@ export class GameSearchCommand extends Command {
       try {
         const response = await axios.get(url);
         if (response.status === 429) {
-          reject(":x: Rate Limit exceeded. Please try again in a few minutes.");
+          reject("The game search service is temporarily limiting requests. Wait a few minutes before searching again.");
         }
         if (response.status === 503) {
           reject(
-            ":x: The service is currently unavailable. Please try again later."
+            "The game search service could not complete your search. Try again later."
           );
         }
         if (response.status === 404) {
@@ -237,10 +239,9 @@ export class GameSearchCommand extends Command {
         }
         resolve(data);
       } catch (e) {
-        console.error(e);
-        reject(
-          "There was a problem getting data from the API, make sure you entered a valid game title"
-        );
+        console.error('External command request failed.');
+        const status = (e as { response?: { status?: number } })?.response?.status;
+        reject(status === 404 ? 'No game matched your search. Check the title or try a shorter search.' : status === 429 ? 'The game search service is temporarily limiting requests. Wait a few minutes before searching again.' : externalError(e, 'game search').message);
       }
     });
   }

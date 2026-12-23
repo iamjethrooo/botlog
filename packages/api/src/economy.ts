@@ -1,18 +1,49 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { readEconomyResult } from './economyResult';
 
 export const economyInteger = z.number().int().min(-2147483648).max(2147483647);
+
+type FlowKind = "starting_cash" | "chat_reward" | "starboard_reward" | "wallet_adjustment" |
+  "giveaway_fee" | "shop_purchase" | "robbery_fine" | "heist" | "bail" |
+  "snipe" | "snipe_refund" | "starboard_fee" | "bank_adjustment" | "thieves_bank_adjustment" |
+  "wallet_closed" | "bank_closed" | "daily_reward" | "community_contribution" | "starboard_refund" | "quest_reward";
+
+type WalletContext = { kind: string; guildId?: string; eventId?: string; actorDiscordId?: string };
+
+export async function setWalletContext(tx: Prisma.TransactionClient, context: WalletContext) {
+  await tx.$executeRaw`SELECT set_config('botlog.wallet_context', ${JSON.stringify(context)}, true)`;
+}
+
+export async function recordEconomyFlow(
+  tx: Prisma.TransactionClient,
+  guildId: string | null | undefined,
+  kind: FlowKind,
+  { supply = 0, bank = 0 }: { supply?: number; bank?: number },
+) {
+  if (!guildId || (supply === 0 && bank === 0)) return;
+
+  await tx.economyFlow.create({
+    data: { guildId, kind, supplyDelta: BigInt(supply), bankDelta: BigInt(bank) },
+  });
+}
 
 // Only retry errors that guarantee the transaction was rolled back. Never retry
 // transport/commit-unknown errors, and never put Discord side effects here.
 export async function economyTransaction<T>(
   prisma: PrismaClient,
-  operation: (tx: Prisma.TransactionClient) => Promise<T>
+  operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  context?: WalletContext,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await prisma.$transaction(operation, { isolationLevel: "Serializable" });
+      return await prisma.$transaction(async tx => {
+        if (context) {
+          await setWalletContext(tx, context);
+        }
+        return operation(tx);
+      }, { isolationLevel: "Serializable" });
     } catch (error) {
       const code = (error as { code?: string }).code;
       // P2002 can occur when concurrent transfers create the same recipient or
@@ -34,7 +65,7 @@ export async function economySetting(tx: Prisma.TransactionClient, key: string) 
 function economySettingNumber(key: string, text?: string, allowNegative = false) {
   const value = Number(text);
   if (!text?.trim() || !Number.isFinite(value) || (!allowNegative && value < 0)) {
-    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Invalid economy setting: ${key}` });
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `The ${key} economy setting is invalid. Ask an administrator to correct it before using this feature.` });
   }
   return value;
 }
@@ -51,12 +82,18 @@ export async function economySettings<K extends string>(
 
 export const discordEventId = z.string().regex(/^\d{17,20}$/);
 
+export function dailyRewardWindow(now = new Date()) {
+  const day = new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return { day, nextClaimAt: new Date(Date.parse(`${day}T00:00:00+08:00`) + 24 * 60 * 60 * 1000) };
+}
+
 export async function economyOperation<T extends Prisma.InputJsonObject>(
   prisma: PrismaClient,
   eventId: string,
   kind: string,
   userDiscordId: string,
   operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  context?: Omit<WalletContext, 'kind' | 'eventId'>,
 ): Promise<T> {
   return economyTransaction(prisma, async tx => {
     const previous = await tx.economyOperation.findUnique({ where: { kind_eventId: { kind, eventId } } });
@@ -64,17 +101,17 @@ export async function economyOperation<T extends Prisma.InputJsonObject>(
       if (previous.userDiscordId !== userDiscordId) {
         throw new TRPCError({ code: "CONFLICT", message: "This Discord event was already recorded." });
       }
-      return previous.result as T;
+      return readEconomyResult(previous) as T;
     }
 
     const result = await operation(tx);
     await tx.economyOperation.create({ data: { eventId, kind, userDiscordId, result } });
     return result;
-  });
+  }, { kind, eventId, ...context });
 }
 
-// Keep the old string fields in sync during the migration and rollback window.
-export const legacyCooldownDate = z.string().trim().regex(/^\d{1,15}$/)
+// Older API callers may still send epoch text; storage uses Date values only.
+export const epochMillisText = z.string().trim().regex(/^\d{1,15}$/)
   .refine(value => Number(value) <= 253402300799000, "Invalid epoch milliseconds");
 
 export function cooldownDate(value: string) {

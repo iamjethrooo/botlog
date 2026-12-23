@@ -1,30 +1,33 @@
+import { UserFacingError, externalError, commandError } from '@bbc-bot/node/userErrors.cjs';
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
     ApplicationCommandRegistry,
     Command,
     CommandOptions
 } from '@sapphire/framework';
-import { AttachmentBuilder, CommandInteraction, Message, TextChannel } from 'discord.js';
+import { AttachmentBuilder, ChatInputCommandInteraction, Message, TextChannel } from 'discord.js';
 import fetch from "node-fetch";
 import sharp from "sharp";
 import { parse } from "node-html-parser";
 
 const url = "http://www.fortunecookiemessage.com";
 
-async function getFortune(message: Message) {
+async function getFortune(message: CommandContext) {
     try {
-        const resp = await fetch(url);
+        const resp = await fetch(url, { timeout: 8000, size: 2000000 }).catch(error => { throw externalError(error, 'fortune website'); });
+        if (!resp.ok) throw new UserFacingError('The fortune website returned an error, so Botlog could not retrieve your fortune. Try again later.');
         const html = await resp.text();
         const root = parse(html);
 
         const fortune = root.querySelector("#fortuneText")?.text.trim();
-        if (!fortune) throw new Error("No fortune found");
+        if (!fortune) throw new UserFacingError('The fortune website did not contain a readable fortune. Its page format may have changed. Please report this to an administrator.');
 
         const hanzi = root.querySelector("#hanzi")?.text.trim() ?? "";
         const meaning = root.querySelector("#meaning")?.text.trim() ?? "";
         const numbers = root.querySelector("#numbers")?.text.trim() ?? "";
 
-        
+
         /* Learn Chinese: Telephone = Dian-hua
         Lucky numbers (Lotto): 36-55-04-26-34-52
         Daily numbers (Pick3): 027 */
@@ -34,13 +37,13 @@ async function getFortune(message: Message) {
             numbers ? `Lucky numbers: ${numbers}` : null,
         ].filter(Boolean).join("\n");
 
-        const imgPng = await fortuneProcess(fortune);
+        const imgPng = await fortuneProcess(fortune).catch(() => { throw new UserFacingError('Botlog retrieved your fortune but could not create the cookie image. Please report this to an administrator.'); });
         const attachment = new AttachmentBuilder(imgPng, { name: `cookie_${message.author.id}.png` });
         await (message.channel as TextChannel).send({ content: "Your fortune is:", files: [attachment] });
 
         if (formatted) await (message.channel as TextChannel).send(formatted);
     } catch (err) {
-        console.error("Error fetching fortune:", err);
+        throw new UserFacingError(commandError(err, 'tsujiura'));
     }
 }
 
@@ -84,10 +87,15 @@ async function fortuneProcess(fortune: string): Promise<Buffer> {
 export class TsujiuraCommand extends Command {
 
 
-    public override async chatInputRun(interaction: CommandInteraction) {
-    }
+    public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source));
+  }
 
     public override async messageRun(message: Message) {
+    return this.execute(messageContext(message));
+  }
+
+  private async execute(message: CommandContext) {
         return await getFortune(message);
     }
 
@@ -96,7 +104,7 @@ export class TsujiuraCommand extends Command {
     ): void {
         registery.registerChatInputCommand({
             name: this.name,
-            description: this.description
-        });
+            description: this.description,
+      options: [],});
     }
 }

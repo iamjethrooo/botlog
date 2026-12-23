@@ -1,8 +1,9 @@
-import { t } from "../trpc";
+import { botProcedure, t } from "../trpc";
 import { z } from "zod";
+import { boundedArray } from '../boundedArray';
 
 export const holdupLogRouter = t.router({
-    getLastHoldup: t.procedure
+    getLastHoldup: botProcedure
         .input(
             z.object({
                 suspectId: z.string(),
@@ -19,7 +20,7 @@ export const holdupLogRouter = t.router({
             });
             return { lastHoldup };
         }),
-    getLastTimeHeldup: t.procedure
+    getLastTimeHeldup: botProcedure
         .input(
             z.object({
                 victimId: z.string(),
@@ -35,12 +36,12 @@ export const holdupLogRouter = t.router({
             });
             return { lastTimeHeldup };
         }),
-    create: t.procedure
+    create: botProcedure
         .input(
             z.object({
                 victimId: z.string(),
                 leaderId: z.string(),
-                participants: z.array(z.string()),
+                participants: boundedArray(z.string(), 100000),
                 success: z.boolean(),
                 totalLoot: z.number()
             })

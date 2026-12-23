@@ -5,6 +5,12 @@ function requireEnv(env, keys) {
   if (missing.length) throw new Error(`Missing runtime settings: ${missing.join(', ')}`);
 }
 
+function requireBotSecret(env) {
+  if (!env.BOT_API_SECRET || env.BOT_API_SECRET.length < 32) {
+    throw new Error('BOT_API_SECRET must contain at least 32 characters');
+  }
+}
+
 function requestStatus(origin, pathname, timeout) {
   return new Promise((resolve, reject) => {
     const request = http.get(new URL(pathname, origin), response => {
@@ -35,4 +41,4 @@ async function waitFor(check, { timeout = 120000, interval = 2000 } = {}) {
   }
 }
 
-module.exports = { requireEnv, requestReady, requestLive, waitFor };
+module.exports = { requireEnv, requireBotSecret, requestReady, requestLive, waitFor };

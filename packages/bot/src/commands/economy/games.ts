@@ -1,295 +1,71 @@
-import { setTimeout } from '../../lib/lifecycle';
-import { GameInvite } from "../../lib/utils/games/inviteEmbed";
-import { trackCollector, isStopping } from '../../lib/lifecycle';
-import { ApplyOptions } from "@sapphire/decorators";
-import {
-  ApplicationCommandRegistry,
-  Command,
-  CommandOptions,
-} from "@sapphire/framework";
-import {
-  GuildMember,
-  EmbedBuilder,
-  ChatInputCommandInteraction,
-  ApplicationCommandOptionType,
-  TextChannel,
-} from "discord.js";
-import { CoinFlipGame } from "../../lib/utils/games/coinflip";
-import { trpcNode } from "../../trpc";
+import { ApplyOptions } from '@sapphire/decorators';
+import { Command, type ApplicationCommandRegistry, type CommandOptions } from '@sapphire/framework';
+import { ApplicationCommandOptionType, type ChatInputCommandInteraction, type Guild, type GuildMember } from 'discord.js';
+import { GameLobby, GameLobbyError, gameActionError, gameResult, requireGameMember, unconfirmedGame } from '../../lib/gameLobby';
+import { CoinFlipGame } from '../../lib/utils/games/coinflip';
+import { trpcNode } from '../../trpc';
 
-export const playersInGame: Map<string, GuildMember> = new Map();
-@ApplyOptions<CommandOptions>({
-  name: "games",
-  description: "Play a game with another person",
-  preconditions: ["isCommandDisabled", "inBotChannel", "isNotInmate"],
-})
+export const playersInGame = new Map<string, GuildMember>();
+const belowRequiredLevel = ['742226368213024839', '742226368091389983', '889470124422201364', '1079460013308919830'];
+
+async function eligible(guild: Guild, userId: string, channelId: string, bet: number, commandId: string) {
+  const member = await requireGameMember(guild, userId, channelId, commandId);
+  if (belowRequiredLevel.some(role => member.roles.cache.has(role))) throw new GameLobbyError('You must be at least level 15 to play.');
+  const [player, cooldown] = await Promise.all([
+    trpcNode.user.getUserById.query({ id: userId }), trpcNode.setting.getByKey.mutate({ key: 'coinflipCooldown' }),
+  ]);
+  const availableAt = Number(player.user!.lastCoinFlipAt) + Number(cooldown) * 1000;
+  if (Date.now() < availableAt) throw new GameLobbyError(`You can play again <t:${Math.ceil(availableAt / 1000)}:R>.`);
+  if (player.user!.cash < bet) throw new GameLobbyError('You do not have enough coins for this bet.');
+  return member;
+}
+
+@ApplyOptions<CommandOptions>({ name: 'games', description: 'Play a game with another person',
+  preconditions: ['isCommandDisabled', 'inBotChannel', 'isNotInmate'] })
 export class GamesCommand extends Command {
   public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    if (!interaction.guild || interaction.guildId !== process.env.GUILD_ID) return interaction.reply({ content: "These games are only available in the bot's main server.", ephemeral: true });
     await interaction.deferReply();
-    const redColor = await trpcNode.setting.getByKey.mutate({
-      key: "redColor",
-    });
-    const coinflipCooldown = await trpcNode.setting.getByKey.mutate({
-      key: "coinflipCooldown",
-    });
-    let canPlay = !(
-      (<GuildMember>interaction.member)!.roles.cache.has(
-        "742226368213024839"
-      ) ||
-      (<GuildMember>interaction.member)!.roles.cache.has(
-        "742226368091389983"
-      ) ||
-      (<GuildMember>interaction.member)!.roles.cache.has(
-        "889470124422201364"
-      ) ||
-      (<GuildMember>interaction.member)!.roles.cache.has("1079460013308919830")
-    );
-
-    if (!canPlay) {
-      
-      const embed = new EmbedBuilder()
-        .setAuthor({
-          name: `${interaction.user.username}`,
-          iconURL: interaction.user.displayAvatarURL(),
-        })
-        .setDescription(
-          `❌ Your level is not high enough to use this command. Required level is 15.`
-        );
-      embed.setColor(`#${redColor}`);
-
-      return await interaction.editReply({ embeds: [embed] });
-    }
-    let user = await trpcNode.user.getUserById.query({
-      id: interaction.user.id,
-    });
-    let lastGameDate = Number(user.user!.lastCoinFlipAt ?? user.user!.lastCoinFlipDate);
-    let gameCooldown = Number(coinflipCooldown);
-
-    let tooSoon = (Date.now() - lastGameDate) / 1000 < gameCooldown;
-    if (tooSoon) {
-      const embed = new EmbedBuilder()
-        .setAuthor({
-          name: `${interaction.user.username}`,
-          iconURL: interaction.user.displayAvatarURL(),
-        })
-        .setDescription(
-          `⏲️ Too soon. You can start another game in <t:${
-            Math.round(lastGameDate / 1000) + gameCooldown
-          }:R>`
-        );
-      embed.setColor(`#${redColor}`);
-
-      return await interaction.editReply({ embeds: [embed] });
-    }
-
-    let maxPlayers = 2;
-    const playerMap = new Map();
-    const player1 = <GuildMember>interaction.member;
-    const bet = interaction.options.getInteger("bet", true);
-    if (bet < 0) {
-      return await interaction.reply({
-        content: ":x: Bet must not be less than 0!",
-        ephemeral: true,
-      });
-    } else if (bet > 200) {
-      return await interaction.reply({
-        content: ":x: Bet must be less than or equal to 200!",
-        ephemeral: true,
-      });
-    }
-    let insufficientFunds = user!.user!.cash < bet;
-    if (insufficientFunds) {
-      return await interaction.reply({
-        content: ":x: You don't have enough money for this bet.",
-        ephemeral: true,
-      });
-    }
-
-    const subCommand = interaction.options.getSubcommand();
-    let gameTitle: string;
-
-    if (playersInGame.has(player1.id)) {
-      return await interaction.reply({
-        content: ":x: You can't play more than 1 game at a time",
-        ephemeral: true,
-      });
-    }
-    playersInGame.set(player1.id, player1);
-    playerMap.set(player1.id, player1);
-    if (subCommand == "coinflip") {
-      gameTitle = "Coin Flip";
-      const tempEmbed = new EmbedBuilder()
-        .setTitle("Coin Flip")
-        .setAuthor({
-          name: `${interaction.user.username}`,
-          iconURL: interaction.user.displayAvatarURL(),
-        })
-        .setDescription(
-          `<@${
-            interaction.user.id
-          }> bet that the coin would land **${interaction.options.get(
-            "prediction",
-            true
-          )}**.`
-        )
-        .setColor((<GuildMember>interaction.member)!.displayHexColor);
-      await (interaction.channel as TextChannel)
-        ?.send({
-          embeds: [tempEmbed],
-        })
-        .then((embed) => {
-          console.log(embed);
-          setTimeout(() => {
-            embed.delete();
-          }, 6000);
-        });
-    } else {
-      gameTitle = "";
-    }
-
-    const invite = new GameInvite(gameTitle!, [player1], interaction, bet);
-
-    await interaction
-      .editReply({
-        embeds: [invite.gameInviteEmbed()],
-        components: [invite.gameInviteButtons()],
-      })
-      .then(async (i) => {
-        const inviteCollector = trackCollector(
-          (interaction.channel as TextChannel).createMessageComponentCollector({
-            time: 60 * 1000,
-          }));
-        inviteCollector?.on("collect", async (response) => {
-          if (isStopping()) return;
-          if (response.customId === `${interaction.id}${player1.id}-Join`) {
-            if (response.user.id === player1.id) {
-              await interaction.followUp({
-                content: ":x: You started the invite.",
-                ephemeral: true,
-              });
-            } else if (playersInGame.has(response.user.id)) {
-              if (response.user.id !== player1.id) {
-                await interaction.followUp({
-                  content: `:x: You are already playing a game.`,
-                  ephemeral: true,
-                });
-              }
-            }
-
-            if (!playerMap.has(response.user.id)) {
-              let canPlay = !(
-                (<GuildMember>response.member)!.roles.cache.has(
-                  "742226368213024839"
-                ) ||
-                (<GuildMember>response.member)!.roles.cache.has(
-                  "742226368091389983"
-                ) ||
-                (<GuildMember>response.member)!.roles.cache.has(
-                  "889470124422201364"
-                ) ||
-                (<GuildMember>response.member)!.roles.cache.has(
-                  "1079460013308919830"
-                )
-              );
-              if (!canPlay) {
-                const embed = new EmbedBuilder()
-                  .setAuthor({
-                    name: `${(<GuildMember>response.member).user.username}`,
-                    iconURL: (<GuildMember>(
-                      response.member
-                    )).user.displayAvatarURL(),
-                  })
-                  .setDescription(
-                    `❌ Your level is not high enough to use this command. Required level is 15.`
-                  );
-                embed.setColor(`#${redColor}`);
-
-                await response.reply({ embeds: [embed] });
-                return;
-              }
-              // Check for balance
-              let player = await trpcNode.user.getUserById.query({
-                id: response.user.id,
-              });
-              let lastGameDate = Number(player.user!.lastCoinFlipAt ?? player.user!.lastCoinFlipDate);
-              let tooSoon = (Date.now() - lastGameDate) / 1000 < gameCooldown;
-              if (tooSoon) {
-                const embed = new EmbedBuilder()
-                  .setAuthor({
-                    name: `${(<GuildMember>response.member).user.username}`,
-                    iconURL: (<GuildMember>(
-                      response.member
-                    )).user.displayAvatarURL(),
-                  })
-                  .setDescription(
-                    `⏲️ Too soon. You can join another game in <t:${
-                      Math.round(lastGameDate / 1000) + gameCooldown
-                    }:R>`
-                  );
-                embed.setColor(`#${redColor}`);
-
-                await response.reply({ embeds: [embed] });
-                return;
-              }
-              insufficientFunds = player!.user!.cash < bet;
-              if (insufficientFunds) {
-                await response.reply({
-                  content: ":x: You don't have enough money for this bet.",
-                  ephemeral: true,
-                  // target: <GuildMember>response.member,
-                });
-              } else {
-                playerMap.set(response.user.id, <GuildMember>response.member);
-              }
-            }
-            if (playerMap.size == maxPlayers) {
-              return inviteCollector.stop("start-game");
-            }
+    const guild = interaction.guild;
+    let reserved = false;
+    let lobby: GameLobby | undefined;
+    try {
+      const bet = interaction.options.getInteger('bet', true);
+      if (bet < 0 || bet > 200) throw new GameLobbyError('Choose a bet between 0 and 200.');
+      const prediction = interaction.options.getString('prediction', true);
+      const member = await eligible(guild, interaction.user.id, interaction.channelId, bet, interaction.commandId);
+      if (playersInGame.has(member.id)) throw new GameLobbyError('You are already playing a coin flip.');
+      playersInGame.set(member.id, member);
+      reserved = true;
+      const coinEmoji = String(await trpcNode.setting.getByKey.mutate({ key: 'coinEmoji' }));
+      const game: GameLobby = new GameLobby({ id: interaction.id, kind: 'coinflip', guild, channelId: interaction.channelId,
+        leaderId: member.id, maxPlayers: 2, waitSeconds: 60, bet, coinEmoji, prediction,
+        action: async (action, userId) => {
+          if (action !== 'join') throw new GameLobbyError('A coin flip starts when an opponent joins.');
+          const opponent = await eligible(guild, userId, interaction.channelId, bet, interaction.commandId);
+          if (playersInGame.has(userId)) throw new GameLobbyError('You are already playing a coin flip.');
+          game.addPlayer(userId);
+          playersInGame.set(userId, opponent);
+          if (!game.begin()) throw new GameLobbyError('This invitation has expired.');
+          try {
+            await game.edit(gameResult('🪙 Coin Flip', 'Flipping the coin…'));
+          } catch {
+            game.close();
+            throw new GameLobbyError('Botlog could not update the game message, so the game could not proceed. No coins were moved.');
           }
-          const accepted: GuildMember[] = [];
-          playerMap.forEach((player) => accepted.push(player));
-        });
-        inviteCollector?.on("end", async (collected, reason) => {
-          if (isStopping()) return;
-          await interaction.deleteReply()!;
-          if (playerMap.size === 1 || reason === "declined") {
-            playerMap.forEach((player) => playersInGame.delete(player.id));
-          }
-          if (reason === "time") {
-            await interaction.followUp({
-              content: `:x: No one responded to your invitation.`,
-              ephemeral: true,
-              target: player1,
-            });
-            if (playerMap.size > 1) {
-              playerMap.forEach((player: GuildMember) =>
-                playersInGame.set(player.id, player)
-              );
-              return startGame(subCommand);
-            }
-          }
-          if (reason === "start-game") {
-            return startGame(subCommand);
-          }
-        });
-        function startGame(subCommand: string) {
-          switch (subCommand) {
-            case "coinflip":
-              const prediction = interaction.options.getString(
-                "prediction",
-                true
-              );
-              new CoinFlipGame()
-                .coinFlip(interaction, playerMap, bet, prediction)
-                .then(() => {
-                  playerMap.forEach(async (player) => {
-                    playersInGame.delete(player.id);
-                  });
-                });
-              break;
-          }
-        }
+          const players = new Map<string, GuildMember>(game.playerIds.map(id => [id, playersInGame.get(id)!]));
+          try { await new CoinFlipGame().coinFlip(interaction, players, bet, prediction, game, coinEmoji); }
+          catch { await unconfirmedGame(game); }
+        },
+        deadline: () => game.finish(gameResult('⌛ Invitation expired', 'No one accepted the invitation. No coins were moved.', false)),
+        closed: () => { for (const id of game.playerIds) playersInGame.delete(id); },
       });
+      lobby = game;
+      await game.publish(payload => interaction.editReply(payload));
+    } catch (error) {
+      if (reserved && !lobby) playersInGame.delete(interaction.user.id);
+      return interaction.editReply({ content: gameActionError(error), embeds: [], components: [] });
+    }
     return;
   }
 
@@ -303,7 +79,7 @@ export class GamesCommand extends Command {
         {
           type: ApplicationCommandOptionType.Subcommand,
           name: "coinflip",
-          description: "Play a game of Coin Flip with another Person.",
+          description: "Play a game of coin flip with another person.",
           options: [
             {
               type: ApplicationCommandOptionType.Integer,
@@ -315,7 +91,7 @@ export class GamesCommand extends Command {
               type: ApplicationCommandOptionType.String,
               required: true,
               name: "prediction",
-              description: "Which side do you think the coin would land with?",
+              description: "Which side do you think the coin will land on?",
               choices: [
                 {
                   name: "Heads",

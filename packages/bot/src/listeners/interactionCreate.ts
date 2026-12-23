@@ -3,11 +3,13 @@ import { Listener, ListenerOptions } from "@sapphire/framework";
 import { EmbedBuilder, type Interaction } from "discord.js";
 import { trpcNode } from "../trpc";
 import { PaginatedFieldMessageEmbed } from "@sapphire/discord.js-utilities";
+import { handleRoomControl } from '../lib/roomControls';
 @ApplyOptions<ListenerOptions>({
   event: "interactionCreate",
 })
 export class InteractionCreateListener extends Listener {
   public override async run(interaction: Interaction) {
+    if (await handleRoomControl(interaction)) return;
     if (!interaction.isButton() || !interaction.inGuild()) return;
     const route = /^(\d{17,20})-(Join|Participants)$/.exec(
       interaction.customId
@@ -22,8 +24,10 @@ export class InteractionCreateListener extends Listener {
         // payment: duplicate deliveries that cannot defer never enter the API.
         await interaction.deferReply({ ephemeral: true });
         const result = await trpcNode.giveaway.addEntry.mutate({
+          guildId: interaction.guildId,
           giveawayId: customId,
           userId,
+          eventId: interaction.id,
         });
         const responses = {
           joined: "✅ You joined the giveaway.",
@@ -94,7 +98,7 @@ export class InteractionCreateListener extends Listener {
       try {
         const response = {
           content:
-            ":x: Could not complete the giveaway request. Check your entries and balance before retrying.",
+            ":x: Botlog could not confirm this giveaway action. Check your entries and balance before trying again.",
           ephemeral: true,
         };
         if (interaction.deferred && !interaction.replied)

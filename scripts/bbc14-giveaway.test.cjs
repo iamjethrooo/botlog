@@ -12,8 +12,8 @@ const t = initTRPC.create();
 const ID = '123456789012345678', USER = '223456789012345678', ANN = '323456789012345678';
 const NOW = 1800000000000;
 const clone = value => structuredClone(value);
-const base = { giveawayId: ID, messageId: ID, prize: 'Prize', entryFee: '10', maxEntriesPerUser: 2, guildId: 'guild', channelId: 'channel',
-  numOfWinners: 2, hostId: '', endsAt: String(NOW + 1000), dateStarted: '0', ended: false };
+const base = { giveawayId: ID, messageId: ID, prize: 'Prize', entryFeeCoins: 10, maxEntriesPerUser: 2, guildId: 'guild', channelId: 'channel',
+  numOfWinners: 2, hostId: '', endsAtTimestamp: new Date(NOW + 1000), startedAt: new Date(NOW - 1000), ended: false };
 function load(file, { api = {}, client = {}, clock = { now: NOW }, pagination, timer } = {}) {
   const exports = {}, errors = [];
   class FakeDate extends Date { static now() { return clock.now; } }
@@ -27,9 +27,23 @@ function load(file, { api = {}, client = {}, clock = { now: NOW }, pagination, t
     setInterval: fn => { if (!timer) throw Error('Unexpected timer'); timer.tick = fn; return fn; },
     console: { log() {}, error(...args) { errors.push(args); } },
     require(id) {
-      if (id === '../trpc' && file.includes('/api/')) return { t };
+      if (id === '../trpc' && file.includes('/api/')) return { t, botProcedure: t.procedure };
       if (['../trpc', '../../trpc'].includes(id) && file.includes('/bot/')) return { trpcNode: api };
+      if (id === './economyResult' || id === '../economyResult') return load('packages/api/src/economyResult.ts', env);
+      if (id === 'node:zlib') return require(id);
       if (id === '../economy') return load('packages/api/src/economy.ts', env);
+      if (id === '../guildAccess') return load('packages/api/src/guildAccess.ts', env);
+      if (id === '../discord' || id === './discord') return load('packages/api/src/discord.ts', env);
+      if (id === '../dashboardActivity') return load('packages/api/src/dashboardActivity.ts', env);
+      if (id === '../lib/giveawayRequests') return { processGiveawayRequests: async () => {} };
+      if (id === '../lib/gameLobbies') return { cancelInterruptedLobbies: async () => {} };
+      if (id === '../lib/scheduledPosts') return { deliverScheduledPosts: async () => {} };
+      if (id === '../lib/roomControls') return { handleRoomControl: async () => false, syncRoomOwnership: async () => {} };
+      if (id === '../lib/recoveryActions') return { processRecoveryActions: async () => {} };
+      if (id === '../lib/healthMonitor') return { checkOperatorHealth: async () => {} };
+      if (id === '../lib/colorRoleClaims') return { processColorRoleClaims: async () => {} };
+      if (id === '../lib/workerHealth') return { runWorker: async (_name, work) => work() };
+      if (id === '../lib/topicDelivery') return { sendScheduledTopic: async () => clock.now + 180 * 60 * 1000 };
       if (id === '../lib/giveawayCompletion') return load('packages/bot/src/lib/giveawayCompletion.ts', env);
       if (id === '../lib/giveawayLocation') return load('packages/bot/src/lib/giveawayLocation.ts', env);
       if (id === '../lib/topicState') return load('packages/bot/src/lib/topicState.ts', env);
@@ -50,13 +64,13 @@ function load(file, { api = {}, client = {}, clock = { now: NOW }, pagination, t
   return { ...exports, errors };
 }
 function storage(overrides = {}, clock = { now: NOW }) {
-  let state = { giveaway: [clone(base)], giveawayEntry: [], user: [{ discordId: USER, cash: 100 }], ...overrides };
+  let state = { giveaway: [clone(base)], giveawayEntry: [], economyFlow: [], user: [{ discordId: USER, cash: 100 }], ...overrides };
   let version = 0, attempts = 0, fail, unknown, gate;
   const calls = [];
   const matches = (row, where = {}) => Object.entries(where).every(([key, value]) =>
     value && typeof value === 'object' ? row[key] >= value.gte : row[key] === value);
   function db(get, write) {
-    return Object.fromEntries(['giveaway', 'giveawayEntry', 'user'].map(entity => [entity,
+    return Object.fromEntries(['giveaway', 'giveawayEntry', 'user', 'economyFlow'].map(entity => [entity,
       Object.fromEntries(['findUnique', 'findMany', 'count', 'create', 'update', 'updateMany'].map(method => [method, async (args = {}) => {
         const route = `${entity}.${method}`; calls.push(route);
         if (gate?.route === route) { const g = gate; gate = null; await g.promise; }
@@ -77,7 +91,13 @@ function storage(overrides = {}, clock = { now: NOW }) {
   prisma.$transaction = async (operation, options) => {
     assert.equal(options.isolationLevel, 'Serializable'); attempts++;
     const before = version, snapshot = clone(state);
-    const result = await operation(db(() => snapshot, () => {}));
+    const tx = db(() => snapshot, () => {});
+    tx.$executeRaw = async (query, context) => {
+      assert.match(query.join('?'), /set_config\('botlog.wallet_context'/);
+      assert.equal(JSON.parse(context).kind, 'giveaway_fee');
+      return 1;
+    };
+    const result = await operation(tx);
     if (before !== version) throw Object.assign(Error('Conflict'), { code: 'P2034' });
     state = snapshot; version++;
     if (unknown) throw Error('Unknown commit outcome');
@@ -119,7 +139,7 @@ test('competing paid entries cannot overspend; zero fee and missing users have d
   const results = await Promise.all([enter(f), enter(f)]);
   assert.deepEqual(results.map(r => r.status).sort(), ['funds', 'joined']);
   assert.equal(f.state().user[0].cash, 0); assert.equal(f.state().giveawayEntry.length, 1);
-  const free = storage({ giveaway: [{ ...base, entryFee: '0' }], user: [{ discordId: USER, cash: 0 }] });
+  const free = storage({ giveaway: [{ ...base, entryFeeCoins: 0 }], user: [{ discordId: USER, cash: 0 }] });
   assert.equal((await enter(free)).status, 'joined'); assert.equal(free.state().user[0].cash, 0);
   assert.equal((await enter(storage({ user: [] }))).status, 'funds');
 });
@@ -137,11 +157,11 @@ test('failed debit or insert rolls back all database changes; known conflicts al
   assert.equal(unknown.attempts(), 1); assert.equal(unknown.state().giveawayEntry.length, 1);
 });
 test('missing/ended/expired and malformed legacy giveaways cannot charge', async () => {
-  for (const giveaway of [[], [{ ...base, ended: true }], [{ ...base, endsAt: String(NOW) }]]) {
+  for (const giveaway of [[], [{ ...base, ended: true }], [{ ...base, endsAtTimestamp: new Date(NOW) }], [{ ...base, endsAtTimestamp: null }]]) {
     const f = storage({ giveaway }), before = f.state();
     assert.ok(['missing', 'ended'].includes((await enter(f)).status)); assert.deepEqual(f.state(), before);
   }
-  for (const changes of [{ entryFee: '-1' }, { entryFee: 'NaN' }, { entryFee: '' }, { entryFee: '1.2' }, { endsAt: 'NaN' }, { maxEntriesPerUser: 0 }]) {
+  for (const changes of [{ entryFeeCoins: -1 }, { entryFeeCoins: null }, { entryFeeCoins: 1.2 }, { maxEntriesPerUser: 0 }]) {
     const f = storage({ giveaway: [{ ...base, ...changes }] }), before = f.state();
     await assert.rejects(enter(f)); assert.deepEqual(f.state(), before);
   }
@@ -161,7 +181,7 @@ test('creation rejects invalid fees, counts and end times at the API boundary', 
   }
 });
 
-function discordFixture(f = storage({ giveaway: [{ ...base, endsAt: String(NOW - 1) }],
+function discordFixture(f = storage({ giveaway: [{ ...base, endsAtTimestamp: new Date(NOW - 1) }],
   giveawayEntry: [{ giveawayId: ID, userDiscordId: USER }, { giveawayId: ID, userDiscordId: USER }, { giveawayId: ID, userDiscordId: '423456789012345678' }] })) {
   let data = { content: '🎉Giveaway🎉', embeds: [{ title: 'Prize', color: 0x123456 }], components: [], attachments: ['preserved'] };
   const history = new discord.Collection(), effects = [];
@@ -208,12 +228,12 @@ test('successful completion persists winners before send, then sent checkpoint b
   assert.ok(!d.data().embeds[0].description.includes('undefined'));
 });
 test('zero entrants complete with a truthful no-participant announcement', async () => {
-  const d = discordFixture(storage({ giveaway: [{ ...base, endsAt: String(NOW - 1) }], giveawayEntry: [] }));
+  const d = discordFixture(storage({ giveaway: [{ ...base, endsAtTimestamp: new Date(NOW - 1) }], giveawayEntry: [] }));
   await d.complete(); assert.match(d.data().embeds[0].description, /No eligible participants/);
   assert.match(d.history.get(ANN).embeds[0].description, /No eligible participants/);
 });
 test('maximum accepted winner count produces valid Discord content and embeds', async () => {
-  const d = discordFixture(storage({ giveaway: [{ ...base, numOfWinners: 100, endsAt: String(NOW - 1) }],
+  const d = discordFixture(storage({ giveaway: [{ ...base, numOfWinners: 100, endsAtTimestamp: new Date(NOW - 1) }],
     giveawayEntry: Array.from({ length: 100 }, (_, i) => ({ giveawayId: ID, userDiscordId: String(10000000000000000000n + BigInt(i)) })) }));
   const send = d.channel.send;
   d.channel.send = async payload => {
@@ -287,6 +307,7 @@ function buttonFixture(f = storage()) {
 test('Join acknowledges before one atomic call; duplicate delivery cannot pay twice; missing/dead routes are guarded', async () => {
   const b = buttonFixture(); await Promise.all([b.listener.run(b.interaction), b.listener.run(b.interaction)]);
   assert.equal(b.f.state().giveawayEntry.length, 1); assert.equal(b.f.state().user[0].cash, 90);
+  assert.equal(b.f.state().economyFlow[0].supplyDelta, -10n);
   assert.ok(b.responses.some(r => /joined/.test(r.content)));
   const before = b.f.calls.length;
   for (const changes of [{ isButton: () => false }, { inGuild: () => false }, { customId: 'unrelated' }]) await b.listener.run({ ...b.interaction, ...changes });
@@ -329,6 +350,7 @@ test('ready reloads active records after restart; overlapping delayed ticks comp
   const client = { user: { username: 'Fixture', id: 'bot' }, intervals: {}, activeGiveaways: new Map(), on() {},
     guilds: { fetch: async () => guild }, channels: { cache: new Map([['channel', Object.assign(d.channel, { id: 'channel', guildId: 'guild', type: discord.ChannelType.GuildText })]]) } };
   d.f.api.setting = { getByKey: { mutate: async () => 'inmate' } };
+  d.f.api.recovery = { jailRoles: { query: async () => [] } };
   const clock = { now: 1762695426597 }; // Keep topic work outside this isolated test.
   const { ReadyListener } = load('packages/bot/src/listeners/ready.ts', { api: d.f.api, client, timer, clock });
   await new ReadyListener().run(client); assert.deepEqual(Array.from(client.activeGiveaways.keys()), [ID]);

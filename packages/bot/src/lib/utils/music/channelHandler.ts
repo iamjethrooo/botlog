@@ -11,7 +11,7 @@ export async function manageStageChannel(
   // Stage Channel Permissions From Discord.js Doc's
   if (
     !botUser?.permissions.has(
-      ("ManageChannels" && "MuteMembers" && "MoveMembers") || "Administrator"
+      ["ManageChannels", "MuteMembers", "MoveMembers"]
     )
   )
     if (botUser.voice.suppress)
@@ -23,12 +23,12 @@ export async function manageStageChannel(
       );
   const tracks = await instance.tracks();
   const title =
-    instance.player.trackData?.title.length! > 114
+    instance.player.track?.info?.title.length! > 114
       ? `🎶 ${
-          instance.player.trackData?.title.slice(0, 114) ??
+          instance.player.track?.info?.title.slice(0, 114) ??
           tracks.at(0)?.title.slice(0, 114)
         }...`
-      : `🎶 ${instance.player.trackData?.title ?? tracks.at(0)?.title}`;
+      : `🎶 ${instance.player.track?.info?.title ?? tracks.at(0)?.title}`;
 
   if (!voiceChannel.stageInstance) {
     await voiceChannel

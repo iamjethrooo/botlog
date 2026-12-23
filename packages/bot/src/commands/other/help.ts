@@ -15,8 +15,27 @@ import {
   AutocompleteInteraction,
   ChatInputCommandInteraction,
   EmbedBuilder,
-  GuildMember,
+  ApplicationCommandType,
+  type ApplicationCommand,
 } from "discord.js";
+
+function helpCommands(interaction: AutocompleteInteraction | ChatInputCommandInteraction) {
+  const commands = new Map<string, ApplicationCommand>();
+  const applicationCommands = interaction.client.application?.commands.cache;
+  // Guild registrations override same-name global commands, as in the dashboard.
+  // Sapphire can also populate the application cache with guild-scoped commands.
+  const caches = [
+    applicationCommands?.filter(command => !command.guildId),
+    applicationCommands?.filter(command => Boolean(interaction.guildId) && command.guildId === interaction.guildId),
+    interaction.guild?.commands.cache,
+  ];
+  for (const cache of caches) {
+    for (const command of cache?.values() ?? []) {
+      if (command.type === ApplicationCommandType.ChatInput) commands.set(command.name, command);
+    }
+  }
+  return [...commands.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
 
 @ApplyOptions<CommandOptions>({
   name: "help",
@@ -24,36 +43,32 @@ import {
 })
 export class HelpCommand extends Command {
   public override autocompleteRun(interaction: AutocompleteInteraction) {
-    const commands = interaction.client.application?.commands.cache;
     const focusedOption = interaction.options.getFocused(true);
-    const result = commands
-      ?.sorted((a, b) => a.name.localeCompare(b.name))
+    const result = helpCommands(interaction)
       .filter((choice) =>
-        choice.name.startsWith(focusedOption.value.toString())
+        choice.name.startsWith(focusedOption.value.toString().toLowerCase())
       )
       .map((choice) => ({ name: choice.name, value: choice.name }))
       .slice(0, 10);
-    interaction;
-    return interaction.respond(result!);
+    return interaction.respond(result);
   }
 
   public override async chatInputRun(interaction: ChatInputCommandInteraction) {
-    if (!(<GuildMember>interaction.member)!.permissions.has("Administrator")) {
-      return;
-    }
     const { client } = container;
     await interaction.deferReply();
     const query = interaction.options.getString("command-name")?.toLowerCase();
     const array: CommandInfo[] = [];
 
     const app = client.application;
-    app?.commands.cache.each((command) => {
+    helpCommands(interaction).forEach((command) => {
       array.push({
         name: command.name,
         options: command.options,
         details: command.description,
       });
     });
+
+    if (!array.length) return interaction.editReply('No slash commands are currently registered for this server.');
 
     const sortedList = array.sort((a, b) => {
       let fa = a.name.toLowerCase(),

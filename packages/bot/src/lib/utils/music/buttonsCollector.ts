@@ -43,8 +43,8 @@ export default async function buttonsCollector(message: Message, song: Song) {
       const tracks = await queue.tracks();
       const NowPlaying = new NowPlayingEmbed(
         song,
-        queue.player.accuratePosition,
-        queue.player.trackData?.length ?? 0,
+        queue.player.adjustedPosition,
+        queue.player.track?.info?.length ?? 0,
         queue.player.volume,
         tracks,
         tracks.at(-1),
@@ -73,8 +73,8 @@ export default async function buttonsCollector(message: Message, song: Song) {
       const tracks = await queue.tracks();
       const NowPlaying = new NowPlayingEmbed(
         song,
-        queue.player.accuratePosition,
-        queue.player.trackData?.length ?? 0,
+        queue.player.adjustedPosition,
+        queue.player.track?.info?.length ?? 0,
         queue.player.volume,
         tracks,
         tracks.at(-1),
@@ -93,8 +93,8 @@ export default async function buttonsCollector(message: Message, song: Song) {
       const tracks = await queue.tracks();
       const NowPlaying = new NowPlayingEmbed(
         song,
-        queue.player.accuratePosition,
-        queue.player.trackData?.length ?? 0,
+        queue.player.adjustedPosition,
+        queue.player.track?.info?.length ?? 0,
         queue.player.volume,
         tracks,
         tracks.at(-1),
@@ -114,18 +114,15 @@ export default async function buttonsCollector(message: Message, song: Song) {
   return collector;
 }
 
-export async function deletePlayerEmbed(queue: Queue) {
+export async function deletePlayerEmbed(queue: Queue, isCurrent = () => true) {
   const embedID = await queue.getEmbed();
-  if (embedID) {
-    const channel = await queue.getTextChannel();
-    await channel?.messages.fetch(embedID).then(async (oldMessage) => {
-      if (oldMessage)
-        await oldMessage
-          .delete()
-          .catch((error) =>
-            Logger.error("Failed to Delete Old Message. " + error)
-          );
-      await queue.deleteEmbed();
-    });
-  }
+  if (!embedID || !isCurrent()) return;
+  const channel = await queue.getTextChannel();
+  if (!channel || !isCurrent()) return;
+  const oldMessage = await channel.messages.fetch(embedID);
+  if (!isCurrent()) return;
+  if (oldMessage) await oldMessage.delete().catch(error =>
+    Logger.error("Failed to Delete Old Message. " + error));
+  // A replacement may have saved its own embed while the delete was in flight.
+  if (isCurrent()) await queue.deleteEmbed();
 }

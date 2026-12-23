@@ -92,7 +92,7 @@ export class Queue {
   }
 
   public get player(): Player {
-    return this.store.client.players.get(this.guildID)!;
+    return this.store.client.players.resolve(this.guildID)!;
   }
 
   public get playing(): boolean {
@@ -116,26 +116,60 @@ export class Queue {
 
   public get voiceChannelID(): string | null {
     if (!this.player) return null;
-    return this.player.channelId ?? null;
+    return this.player.voice.channelId ?? null;
   }
 
   public createPlayer(): Player {
     let player = this.player;
     if (!player) {
-      player = this.store.client.createPlayer(this.guildID);
-      player.on('trackEnd', async () => {
-        if (!this.skipped) {
-          await this.next();
+      player = this.store.client.players.create(this.guildID);
+      let failureReported = false;
+      const reportFailure = async () => {
+        if (failureReported) return;
+        failureReported = true;
+        // Provider exceptions can contain signed URLs or credentials.
+        Logger.warn('Audio provider failed to play a track.');
+        try {
+          const channel = await this.getTextChannel();
+          await channel?.send({ content: ':x: The audio provider could not play this track. Skipping it.', allowedMentions: { parse: [] } });
+        } catch {
+          Logger.warn('Could not deliver the playback failure notice.');
         }
-        this.skipped = false;
+      };
+      player.on('trackStart', () => { failureReported = false; });
+      player.on('trackException', () => { void reportFailure(); });
+      player.on('trackEnd', async (_track, reason) => {
+        try {
+          if (this.player !== player) return;
+          if (reason === 'loadFailed') await reportFailure();
+          if (this.player !== player) return;
+          if (!this.skipped && (reason === 'finished' || reason === 'loadFailed')) {
+            await this.next({ failed: reason === 'loadFailed' });
+          }
+        } catch {
+          Logger.error('Could not advance the music queue.');
+        } finally {
+          this.skipped = false;
+        }
+      });
+      player.on('trackStuck', async () => {
+        try {
+          if (this.player !== player) return;
+          await reportFailure();
+          if (this.player !== player) return;
+          await player.stop();
+          await this.next({ failed: true });
+        } catch {
+          Logger.error('Could not recover a stuck music track.');
+        }
       });
     }
     return player;
   }
 
-  public destroyPlayer(): void {
+  public async destroyPlayer(): Promise<void> {
     if (this.player) {
-      this.store.client.destroyPlayer(this.guildID);
+      await this.store.client.players.destroy(this.guildID);
     }
   }
 
@@ -145,11 +179,18 @@ export class Queue {
     if (!np) return this.next();
 
     try {
-      this.player.setVolume(await this.getVolume());
-      await this.player.play(np.song as Song);
-    } catch (err) {
-      Logger.error(err);
+      await this.player.setVolume(await this.getVolume());
+      await this.player.play(np.song.track);
+    } catch {
+      Logger.error('Could not start audio playback.');
+      try {
+        const channel = await this.getTextChannel();
+        await channel?.send({ content: ':x: Playback could not start. Disconnecting; try again after the audio server reconnects.', allowedMentions: { parse: [] } });
+      } catch {
+        Logger.warn('Could not deliver the playback failure notice.');
+      }
       await this.leave();
+      return false;
     }
 
     this.client.emit(
@@ -274,20 +315,23 @@ export class Queue {
 
   // connect to a voice channel
   public async connect(channelID: string): Promise<void> {
-    await this.player.connect(channelID, { deafened: true });
+    await this.player.voice.connect(channelID, { deafened: true });
   }
 
   // leave the voice channel
   public async leave(): Promise<void> {
-    if (await this.getEmbed()) {
-      await deletePlayerEmbed(this);
+    try {
+      if (await this.getEmbed()) await deletePlayerEmbed(this);
+    } catch {
+      // A deleted or inaccessible message must not prevent voice cleanup.
+      Logger.warn('Could not remove the old music message.');
     }
     if (this.client.leaveTimers[this.guildID]) {
-      clearTimeout(this.client.leaveTimers[this.player.guildId]);
-      delete this.client.leaveTimers[this.player.guildId];
+      clearTimeout(this.client.leaveTimers[this.guildID]);
+      delete this.client.leaveTimers[this.guildID];
     }
     if (!this.player) return;
-    await this.player.disconnect();
+    await this.player.voice.disconnect();
     await this.destroyPlayer();
     await this.setTextChannelID(null);
     await this.clear();
@@ -341,7 +385,7 @@ export class Queue {
     await this.refresh();
   }
 
-  public async next({ skipped = false } = {}): Promise<boolean> {
+  public async next({ skipped = false, failed = false } = {}): Promise<boolean> {
     if (skipped) this.skipped = true;
     // Sets the current position to 0.
     await this.store.redis.del(this.keys.position);
@@ -350,7 +394,7 @@ export class Queue {
     const replaying = await this.getReplay();
 
     // If not skipped (song ended) and is replaying, replay.
-    if (!skipped && replaying) {
+    if (!skipped && !failed && replaying) {
       return await this.start(true);
     }
 
@@ -366,6 +410,10 @@ export class Queue {
     if (entry) {
       await this.refresh();
       return this.start(false);
+    }
+    if (this.player) {
+      if (this.player.playing) await this.player.stop();
+      this.client.emit('musicFinish', this, false, failed);
     }
     return false;
   }

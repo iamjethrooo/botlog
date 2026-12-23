@@ -114,7 +114,7 @@ export class GiveawayCommand extends Command {
 
     } catch (error) {
       console.error("Giveaway creation failed", error);
-      await interaction.editReply({ content: ":x: Could not publish the giveaway. Check its recorded state before creating another.", components: [] });
+      await interaction.editReply({ content: ":x: Botlog could not confirm that the giveaway was published. Check its dashboard record and destination channel before creating another.", components: [] });
     }
     return;
   }

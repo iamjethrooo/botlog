@@ -1,3 +1,4 @@
+import { dashboardError } from '@bbc-bot/node/userErrors.cjs';
 import type { NextPage } from 'next';
 import Head from 'next/head';
 import Logo from '../../components/Logo/Logo';
@@ -45,7 +46,7 @@ const DashboardIndexPage: NextPage = () => {
             <div className="surface p-6">
               <div role="alert">
                 <p className="font-semibold">Couldn’t load your servers</p>
-                <p className="mt-1 text-sm text-slate-300">{error.message}</p>
+                <p className="mt-1 text-sm text-slate-300">{dashboardError(error, "dashboard", false)}</p>
               </div>
               <button className="button button-primary mt-4" disabled={isFetching} onClick={() => void refetch()} type="button">
                 {isFetching ? 'Retrying…' : 'Try again'}

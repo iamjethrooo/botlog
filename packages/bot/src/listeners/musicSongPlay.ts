@@ -14,8 +14,8 @@ export class MusicSongPlayListener extends Listener {
     if (channel) {
       const { client } = container;
 
-      clearTimeout(client.leaveTimers[queue.player.guildId]);
-      delete client.leaveTimers[queue.player.guildId];
+      clearTimeout(client.leaveTimers[queue.player.id]);
+      delete client.leaveTimers[queue.player.id];
       // Leave Voice Channel when attempting to stream to an empty channel
       if (channel?.guild.members.me?.voice.channel?.members.size == 1) {
         await queue.leave();

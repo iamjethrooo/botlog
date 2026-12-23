@@ -15,59 +15,62 @@ import {
 import { trpcNode } from "../../trpc";
 
 async function bail(prisoner: GuildMember) {
-  const heistBailRate = await trpcNode.setting.getByKey.mutate({
-    key: "heistBailRate",
-  });
-  const coinEmoji = await trpcNode.setting.getByKey.mutate({
-    key: "coinEmoji",
-  });
-  const greenColor = await trpcNode.setting.getByKey.mutate({
-    key: "greenColor",
-  });
-  const redColor = await trpcNode.setting.getByKey.mutate({
-    key: "redColor",
-  });
-
-  let userId = prisoner.id;
-  let user = await trpcNode.user.getUserById.query({
-    id: userId,
-  });
-
   const embed = new EmbedBuilder().setAuthor({
-    name: `${prisoner.user.username}`,
+    name: prisoner.user.username,
     iconURL: prisoner.user.displayAvatarURL(),
   });
+  const [roleId, coinEmoji, greenColor, redColor] = await Promise.all([
+    trpcNode.setting.getByKey.mutate({ key: "roleIdInmate" }),
+    trpcNode.setting.getByKey.mutate({ key: "coinEmoji" }),
+    trpcNode.setting.getByKey.mutate({ key: "greenColor" }),
+    trpcNode.setting.getByKey.mutate({ key: "redColor" }),
+  ]);
+  const fail = (description: string) => embed.setDescription(description).setColor(`#${redColor}`);
 
-  let bailAmount = Math.round(user.user?.cash! * Number(heistBailRate));
-  let insufficientFunds = user!.user!.cash < bailAmount;
-  if (insufficientFunds) {
-    embed.setDescription(`❌ You do not have enough money to make bail!`);
-    embed.setColor(`#${redColor}`);
-    return embed;
+  try {
+    const role = roleId && await prisoner.guild.roles.fetch(roleId);
+    if (!role || !role.editable) return fail("The bot cannot remove the inmate role. Ask a moderator for help.");
+    const result = await trpcNode.economyPayment.payBail.mutate({
+      userId: prisoner.id, guildId: prisoner.guild.id,
+    });
+    if (result.status === "funds") return fail("You do not have enough coins to make bail.");
+    if (result.status === "missing") return fail("No jail sentence could be verified. Ask a moderator for help.");
+    if (!result.deliveryId) return fail('A safe role release could not be recorded. Ask a moderator to check the inmate role configuration.');
+    const superseded = result.status === 'paid'
+      ? 'Your earlier bail payment is recorded, but a newer jail sentence is active.'
+      : 'A newer jail sentence is active. Its inmate role has been preserved.';
+
+    let removed = false;
+    try {
+      await trpcNode.recovery.progress.mutate({ id: result.deliveryId, status: 'SENDING' });
+      if (await trpcNode.recovery.jailRoleRequired.query({ id: result.deliveryId })) {
+        await prisoner.roles.add(role);
+        await trpcNode.recovery.progress.mutate({ id: result.deliveryId, status: 'DONE', note: 'Release superseded by a newer jail sentence.' });
+        return fail(superseded);
+      }
+      await prisoner.roles.remove(role);
+      removed = true;
+      if (await trpcNode.recovery.jailRoleRequired.query({ id: result.deliveryId })) {
+        await prisoner.roles.add(role);
+        await trpcNode.recovery.progress.mutate({ id: result.deliveryId, status: 'DONE', note: 'Newer jail sentence role restored after an overlapping release.' });
+        return fail(superseded);
+      }
+      await trpcNode.recovery.progress.mutate({ id: result.deliveryId, status: 'DONE' });
+    } catch (error) {
+      if (removed) await prisoner.roles.add(role).catch(() => {});
+      await trpcNode.recovery.progress.mutate({ id: result.deliveryId, status: 'UNCERTAIN', note: 'Release could not be confirmed. The inmate role may have been restored for safety.' }).catch(() => {});
+      console.error("Bail role removal failed", error);
+      return fail(result.status === "paid"
+        ? "Your payment was recorded. Run bail again to retry your release without another charge."
+        : "Your sentence has ended. Run bail again to retry removing the inmate role.");
+    }
+    return embed.setColor(`#${greenColor}`).setDescription(result.status === "paid"
+      ? `You paid ${coinEmoji}${result.amount} and have been released from jail.`
+      : "Your sentence has ended and you have been released from jail.");
+  } catch (error) {
+    console.error("Bail payment could not be confirmed", error);
+    return fail("Could not confirm bail. Run bail again to check and complete your release.");
   }
-  const roleIdInmate = await trpcNode.setting.getByKey.mutate({
-    key: "roleIdInmate",
-  });
-  let inmateRole = prisoner.guild.roles.cache.find(
-    (role) => role.id == roleIdInmate!
-  );
-  prisoner.roles.remove(inmateRole!);
-
-  await trpcNode.user.subtractCash.mutate({
-    id: userId,
-    cash: bailAmount,
-  });
-
-  await trpcNode.guild.addToBank.mutate({
-    id: prisoner.guild.id,
-    amount: bailAmount,
-  });
-  embed.setDescription(
-    `✅ You paid ${coinEmoji}${bailAmount} as bail and have been released from jail.`
-  );
-  embed.setColor(`#${greenColor}`);
-
-  return embed;
 }
 
 @ApplyOptions<CommandOptions>({

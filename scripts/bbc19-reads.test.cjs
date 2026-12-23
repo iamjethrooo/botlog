@@ -30,8 +30,11 @@ function load(file, old = false, trpc = {}, capture = {}) {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, experimentalDecorators: true,
   } }).outputText, { exports, console: { log: e => { throw e; } }, Math: Object.assign(Object.create(Math), { random: () => 0 }),
     require(id) {
-      if (id.endsWith('/trpc')) return file.includes('/api/') ? { t } : { trpcNode: trpc };
+      if (id.endsWith('/trpc')) return file.includes('/api/') ? { t, botProcedure: t.procedure } : { trpcNode: trpc };
       if (id === 'zod') return require(id);
+      if (id === '../boundedArray') return load('packages/api/src/boundedArray.ts');
+      if (id === './economyResult' || id === '../economyResult') return load('packages/api/src/economyResult.ts');
+      if (id === 'node:zlib') return require(id);
       if (id === '../economy') return load('packages/api/src/economy.ts');
       if (id === '@trpc/server') return require(id);
       if (id === '@sapphire/decorators') return { ApplyOptions: () => x => x };

@@ -26,7 +26,7 @@ export class TimeZoneExists extends Precondition {
       if (!user) throw new Error();
     } catch (error) {
       Logger.error(error);
-      return this.error({ message: 'Something went wrong!' });
+      return this.error({ message: 'Botlog could not create or load your account, so this command could not start. Try again shortly.' });
     }
 
     const subCommand = interaction.options.getSubcommand(true);
@@ -39,7 +39,7 @@ export class TimeZoneExists extends Precondition {
       return Number.isInteger(user.user?.timeOffset)
         ? this.ok()
         : this.error({
-            message: `You have no Time Zone saved\n Please the use \`/reminder save-timezone\` first.`
+            message: `You have not saved a time zone. Run \`/reminder save-timezone\` before setting a reminder.`
           });
     }
     return this.ok(); // ok its not the Set Sub_Command

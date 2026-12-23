@@ -1,3 +1,4 @@
+import { externalError } from '@bbc-bot/node/userErrors.cjs';
 import { ApplyOptions } from '@sapphire/decorators';
 import {
   ApplicationCommandRegistry,
@@ -5,7 +6,7 @@ import {
   CommandOptions
 } from '@sapphire/framework';
 import type { CommandInteraction, Message } from 'discord.js';
-import axios from 'axios';
+import axios from '../../lib/http';
 
 @ApplyOptions<CommandOptions>({
   name: 'advice',
@@ -22,9 +23,9 @@ export class AdviceCommand extends Command {
         return await interaction.editReply(advice);
       })
       .catch(async error => {
-        console.error(error);
+        console.error('External command request failed.');
         return await interaction.editReply(
-          'Something went wrong when asking for advice :('
+          externalError(error, 'advice').message
         );
       });
   }
@@ -37,9 +38,9 @@ export class AdviceCommand extends Command {
         return await message.reply(advice);
       })
       .catch(async error => {
-        console.error(error);
+        console.error('External command request failed.');
         return await message.reply(
-          'Something went wrong when asking for advice :('
+          externalError(error, 'advice').message
         );
       });
   }

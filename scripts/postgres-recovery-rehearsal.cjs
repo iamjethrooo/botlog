@@ -7,6 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
+const { archiveOptions, restoreOptions, verifyArchive } = require('./database.cjs');
 
 const root = path.resolve(__dirname, '..');
 const bin = process.env.BOTLOG_POSTGRES_BIN || 'C:/Program Files/PostgreSQL/15/bin';
@@ -74,7 +75,7 @@ async function main() {
       SHADOW_DB_URL: 'postgresql://unused:unused@127.0.0.1:1/unused',
     };
     const prisma = path.join(root, 'node_modules', 'prisma', 'build', 'index.js');
-    const migrate = (command, databaseUrl) => execFileSync(process.execPath, [prisma, 'migrate', command], {
+    const migrate = (command, databaseUrl, ...args) => execFileSync(process.execPath, [prisma, 'migrate', command, ...args], {
       cwd: dir, env: { ...env, DATABASE_URL: databaseUrl }, stdio: 'ignore', timeout: 60000,
     });
     const gate = databaseUrl => spawnSync(process.execPath, [path.join(root, 'docker', 'check-migrations.cjs')], {
@@ -87,9 +88,11 @@ async function main() {
     };
     expectGateFailure(env.DATABASE_URL, /Prisma migration history is missing/);
     const auditMigration = '20261114000000_schema_audit_fixes';
-    const pending = path.join(dir, auditMigration);
-    const migration = path.join(prismaDir, 'migrations', auditMigration);
-    fs.renameSync(migration, pending);
+    assert.equal(path.dirname(fs.realpathSync(dir)), tempRoot);
+    const heldMigrations = fs.readdirSync(path.join(prismaDir, 'migrations'), { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name >= auditMigration)
+      .map(entry => ({ name: entry.name, current: path.join(prismaDir, 'migrations', entry.name), pending: path.join(dir, entry.name) }));
+    for (const migration of heldMigrations) fs.renameSync(migration.current, migration.pending);
     migrate('deploy', env.DATABASE_URL);
 
     psql('rehearsal_source', '-c', `
@@ -110,7 +113,8 @@ async function main() {
       INSERT INTO "Item" (name, "buyPrice") VALUES ('FaKe ID', 1), ('fake id', 1);
       SELECT setval('"Item_id_seq"', 20, true);
     `);
-    fs.renameSync(pending, migration);
+    const retirementName = '20261202010000_retire_legacy_dates';
+    for (const migration of heldMigrations.filter(migration => migration.name !== retirementName)) fs.renameSync(migration.pending, migration.current);
     migrate('deploy', env.DATABASE_URL);
     assert.equal(psql('rehearsal_source', '-c', `
       SELECT extract(epoch FROM "lastRobAt"), "lastHeistAt" IS NULL, "jailDurationSeconds" FROM "User";
@@ -123,18 +127,28 @@ async function main() {
       SELECT count(*) FROM "Guild" WHERE "notifyList" = '{}' AND disabled_commands = '{}';
       SELECT id FROM "Item" WHERE "systemKey" = 'FAKE_ID';
     `).trim().replace(/\r\n/g, '\n'), '1800000000.123000|t|45\n1800000000.000000|1800000000.123000|12\nt|t|t\n1800000000.000000\n2\n1\n2');
+    // Resolve intentionally malformed synthetic rows only after proving that the old backfill retained them.
+    psql('rehearsal_source', '-c', `
+      UPDATE "Giveaway" SET "dateStarted" = '0', "endsAt" = '0', "entryFee" = '0', "entryFeeCoins" = 0, ended = true WHERE "giveawayId" = 'unreadable-giveaway';
+      UPDATE "Reminder" SET "dateTime" = '2027-01-15T08:00:00Z', "scheduledAt" = TIMESTAMPTZ '2027-01-15 08:00:00+00' WHERE "scheduledAt" IS NULL;
+    `);
+    const retirement = heldMigrations.find(migration => migration.name === retirementName);
+    fs.renameSync(retirement.pending, retirement.current);
+    psql('rehearsal_source', '-c', "SET botlog.legacy_retirement_approved = 'true'; SET botlog.rollback_window_closed = 'true'; SET botlog.backup_verified = 'true';",
+      '-f', path.join(retirement.current, 'migration.sql'));
+    migrate('resolve', env.DATABASE_URL, '--applied', retirementName);
     const sourceManifest = psql('rehearsal_source', '-f', checkSql);
     assert.match(sourceManifest, /table _prisma_migrations\|[1-9]/);
 
     const backupStart = performance.now();
-    dump('rehearsal_source', '--format=custom', '--file', archive);
+    dump('rehearsal_source', ...archiveOptions, '--file', archive);
     const backupMs = Math.round(performance.now() - backupStart);
     const archiveHash = hashFile(archive);
     assert.match(run('pg_restore', ['--list', archive]), /TABLE DATA public _prisma_migrations/);
     assert.equal(hashFile(archive), archiveHash);
+    verifyArchive(archive, { archiveBytes: fs.statSync(archive).size, sha256: archiveHash });
     const restoreStart = performance.now();
-    run('pg_restore', [...connection('rehearsal_restore'), '--exit-on-error', '--single-transaction',
-      '--no-owner', '--no-acl', archive]);
+    run('pg_restore', [...connection('rehearsal_restore'), ...restoreOptions, archive]);
     const restoreMs = Math.round(performance.now() - restoreStart);
 
     const verifyStart = performance.now();
@@ -162,6 +176,18 @@ async function main() {
       UPDATE "User" SET cash = -1;
       UPDATE "Guild" SET bank = -1, "thievesBank" = -1;
     `);
+    const firstChecksum = psql('rehearsal_restore', '-c', 'SELECT checksum FROM "_prisma_migrations" ORDER BY migration_name LIMIT 1').trim();
+    assert.match(firstChecksum, /^[a-f0-9]{64}$/);
+    psql('rehearsal_restore', '-c', `UPDATE "_prisma_migrations" SET checksum = repeat('0', 64)
+      WHERE migration_name = (SELECT min(migration_name) FROM "_prisma_migrations")`);
+    expectGateFailure(restoreUrl, /checksum mismatch/);
+    psql('rehearsal_restore', '-c', `UPDATE "_prisma_migrations" SET checksum = '${firstChecksum}'
+      WHERE migration_name = (SELECT min(migration_name) FROM "_prisma_migrations")`);
+    psql('rehearsal_restore', '-c', `INSERT INTO "_prisma_migrations" (id, migration_name, checksum, finished_at)
+      VALUES ('audit-unexpected', '20990101000000_future', repeat('0', 64), now())`);
+    expectGateFailure(restoreUrl, /unexpected migrations/);
+    psql('rehearsal_restore', '-c', "DELETE FROM \"_prisma_migrations\" WHERE id = 'audit-unexpected'");
+    assert.equal(gate(restoreUrl).status, 0, 'Unmodified restored release must pass startup checks');
     await require('./schema-audit-fixture.cjs').verifySchemaAudit(restoreUrl, sql => psql('rehearsal_restore', '-c', sql));
     psql('rehearsal_restore', '-c', `
       UPDATE "_prisma_migrations" SET finished_at = NULL
@@ -177,7 +203,7 @@ async function main() {
       tablesCompared: sourceManifest.match(/^table /gm).length,
       sequencesCompared: sourceManifest.match(/^sequence /gm).length,
       result: 'Schema, data, sequence state, Prisma migration status, and representative SQL reads matched.',
-      migrationGate: 'Accepted complete history and rejected missing, unfinished, and pending history.',
+      migrationGate: 'Accepted matching release checksums; rejected edited, unexpected, missing, unfinished, and pending history.',
       economyConstraints: 'Rejected negative quantity and price while accepting zero, unlimited stock, and signed balances.',
       schemaAudit: 'Verified legacy backfills, channel ownership and cleanup, economy transactions, and cooldown query plans.',
     }, null, 2));

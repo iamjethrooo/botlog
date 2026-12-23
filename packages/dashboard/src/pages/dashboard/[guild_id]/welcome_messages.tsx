@@ -1,3 +1,4 @@
+import { dashboardError } from '@bbc-bot/node/userErrors.cjs';
 import { useState, type FormEvent, type ReactElement } from 'react';
 import { useRouter } from 'next/router';
 import { toast } from 'react-toastify';
@@ -5,6 +6,9 @@ import DashboardLayout from '../../../components/DashboardLayout';
 import { requirePageSession } from '../../../shared/get-server-session';
 import { trpc } from '../../../utils/trpc';
 import type { NextPageWithLayout } from '../../_app';
+import FormActions from '../../../components/FormActions/FormActions';
+import { useUnsavedChanges } from '../../../components/UnsavedChanges/UnsavedChanges';
+import ResourcePicker from '../../../components/ResourcePicker/ResourcePicker';
 
 type WelcomeSettings = {
   welcomeMessageEnabled: boolean;
@@ -20,12 +24,17 @@ function WelcomeEditor({ guildId, settings, channels }: {
   const [enabled, setEnabled] = useState(settings.welcomeMessageEnabled);
   const [channelId, setChannelId] = useState(settings.welcomeMessageChannel ?? '');
   const [message, setMessage] = useState(settings.welcomeMessage ?? '');
+  const [baseline, setBaseline] = useState(settings);
+  const dirty = enabled !== baseline.welcomeMessageEnabled || channelId !== (baseline.welcomeMessageChannel ?? '') || message !== (baseline.welcomeMessage ?? '');
+  useUnsavedChanges(dirty);
   const utils = trpc.useContext();
   const save = trpc.guild.updateWelcomeSettings.useMutation({
     onSuccess: ({ settings: saved, channels: refreshedChannels }) => {
       utils.guild.getWelcomeSettings.setData({ guildId }, { settings: saved, channels: refreshedChannels });
       setChannelId(saved.welcomeMessageChannel ?? '');
       setMessage(saved.welcomeMessage ?? '');
+      setEnabled(saved.welcomeMessageEnabled);
+      setBaseline(saved);
       void utils.guild.getGuildAndUser.invalidate({ id: guildId });
       void utils.guild.getChannelFeatureHealth.invalidate({ guildId });
       toast.success('Welcome settings saved.');
@@ -51,15 +60,11 @@ function WelcomeEditor({ guildId, settings, channels }: {
             <span className="muted">Post when a new member joins this server.</span>
           </span>
         </label>
-        <label className="grid gap-2 text-sm font-medium text-white">
-          Destination channel
-          <select className="field w-full" value={channelId} onChange={event => setChannelId(event.target.value)} required={enabled}>
-            <option value="">Select a text channel</option>
-            {channelId && !validChannel ? <option value={channelId}>Previously selected channel (unavailable)</option> : null}
-            {channels.map(channel => <option key={channel.id} value={channel.id}>#{channel.name}</option>)}
-          </select>
-          <span className="muted font-normal">BBC Bot needs permission to view the channel and send messages there.</span>
-        </label>
+        <div>
+          <ResourcePicker label="Destination channel" value={channelId} onChange={setChannelId} required={enabled}
+            options={channels.map(channel => ({ id: channel.id, name: `#${channel.name}` }))} />
+          <p className="muted mt-2">BBC Bot needs permission to view the channel and send messages there.</p>
+        </div>
         <label className="grid gap-2 text-sm font-medium text-white">
           Welcome message
           <textarea className="field w-full resize-y" rows={5} maxLength={2000} value={message}
@@ -72,10 +77,11 @@ function WelcomeEditor({ guildId, settings, channels }: {
             <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-100">{preview}</p>
           </div>
         ) : null}
-        {save.error ? <p className="text-sm text-rose-200" role="alert">{save.error.message}</p> : null}
-        <button className="button button-primary justify-self-start" disabled={enabled && (!validChannel || !validMessage)} type="submit">
-          {save.isLoading ? 'Saving…' : 'Save welcome settings'}
-        </button>
+        {save.error ? <p className="text-sm text-rose-200" role="alert">{dashboardError(save.error, "welcome_messages", true)}</p> : null}
+        <FormActions dirty={dirty} saving={save.isLoading} saved={save.isSuccess} label="Save welcome settings"
+          disabled={enabled && (!validChannel || !validMessage)} onDiscard={() => {
+            setEnabled(baseline.welcomeMessageEnabled); setChannelId(baseline.welcomeMessageChannel ?? ''); setMessage(baseline.welcomeMessage ?? ''); save.reset();
+          }} />
       </fieldset>
     </form>
   );
@@ -95,7 +101,7 @@ const WelcomeMessagesPage: NextPageWithLayout = () => {
       <h1 className="page-title mt-2">Welcome Messages</h1>
       <p className="muted mt-3 mb-6">Greet new members in a channel of your choice.</p>
       {isLoading ? <p className="status-panel" role="status">Loading welcome settings…</p> : error || !data ? (
-        <p className="status-panel" role="alert">{error?.message ?? 'Welcome settings are unavailable.'}</p>
+        <p className="status-panel" role="alert">{(error ? dashboardError(error, "welcome_messages", false) : undefined) ?? 'Could not load welcome-message settings. Refresh before editing them.'}</p>
       ) : <WelcomeEditor key={guildId} guildId={guildId} settings={data.settings} channels={data.channels} />}
     </section>
   );

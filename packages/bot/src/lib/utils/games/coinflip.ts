@@ -1,93 +1,43 @@
 import { CommandInteraction, GuildMember, EmbedBuilder, TextChannel } from "discord.js";
 import { trpcNode } from "../../../trpc";
+import { GameLobby, gameResult } from '../../gameLobby';
 
 export class CoinFlipGame {
   public async coinFlip(
     interaction: CommandInteraction,
     playerMap: Map<string, GuildMember>,
-    bet: Number,
-    prediction: String
+    bet: number,
+    prediction: string,
+    lobby?: GameLobby,
+    coinEmoji = process.env.COIN_EMOJI ?? '',
   ) {
-    const player1 = <GuildMember>interaction.member;
-    let player2: GuildMember;
-    playerMap.forEach((player) => {
-      if (player.id !== player1.id) player2 = player;
+    const leader = interaction.member as GuildMember;
+    const opponent = [...playerMap.values()].find(player => player.id !== leader.id);
+    if (!opponent || !interaction.guildId || playerMap.size !== 2) return;
+
+    const heads = Math.random() < 0.5;
+    const headsPlayer = prediction === "heads" ? leader.id : opponent.id;
+    const tailsPlayer = prediction === "heads" ? opponent.id : leader.id;
+    const channel = interaction.channel as TextChannel;
+    const result = await trpcNode.economyGame.settleWager.mutate({
+      eventId: interaction.id, guildId: interaction.guildId, leaderId: leader.id,
+      playerIds: [leader.id, opponent.id], loserId: heads ? tailsPlayer : headsPlayer, kind: "coinflip", bet,
     });
-
-    await game(player1, player2!, bet);
-
-    async function game(
-      player1: GuildMember,
-      player2: GuildMember,
-      bet: Number
-    ) {
-      let heads = Math.random() < 0.5;
-      console.log(heads);
-      const embed = new EmbedBuilder().setTitle("Coin Flip");
-      let winner;
-      let loser;
-      if (prediction == "heads") {
-        if (heads) {
-          winner = player1;
-          loser = player2;
-        } else {
-          winner = player2;
-          loser = player1;
-        }
-      } else {
-        if (heads) {
-          winner = player2;
-          loser = player1;
-        } else {
-          winner = player1;
-          loser = player2;
-        }
-      }
-
-      await trpcNode.user.addCash.mutate({
-        id: winner.user.id,
-        cash: Number(bet),
-      });
-
-      await trpcNode.user.subtractCash.mutate({
-        id: loser.user.id,
-        cash: Number(bet),
-      });
-
-      await trpcNode.user.updateLastCoinFlipDate.mutate({
-        id: player1.user.id,
-        date: Date.now().toString(),
-      });
-
-      await trpcNode.user.updateLastCoinFlipDate.mutate({
-        id: player2.user.id,
-        date: Date.now().toString(),
-      });
-
-      let betString = `${process.env.COIN_EMOJI}${bet}`;
-      embed
-        .setAuthor({
-          name: `${interaction.user.username}`,
-          iconURL: interaction.user.displayAvatarURL(),
-        })
-        .setDescription(
-          `Bet: ${betString}\n\n**<@${
-            prediction == "heads" ? player1.user.id : player2.user.id
-          }> bet on:** heads\n**<@${
-            prediction == "heads" ? player2.user.id : player1.user.id
-          }> bet on:** tails\n\nThe coin landed on: **${
-            heads ? "heads" : "tails"
-          }**\n\n<@${winner.user.id}> won!\n\n<@${
-            winner.user.id
-          }> gained ${betString}\n<@${loser.user.id}> lost ${betString}`
-        )
-        .setColor(player1.displayHexColor);
-      return await (interaction.channel as TextChannel)?.send({
-        embeds: [embed],
-      });
+    if (result.status !== "settled") {
+      const reason = result.status === "funds" ? "a player could no longer cover the bet" : "a player is on cooldown";
+      const embed = gameResult('⌛ Coin Flip cancelled', `The coin flip was cancelled because ${reason}. No coins were moved.`, false);
+      if (lobby) await lobby.finish(embed);
+      else await channel.send({ embeds: [embed] });
+      return;
     }
-  }
 
-  // });
-  // }
+    const landed = result.loserId === tailsPlayer ? "heads" : "tails";
+    const winner = result.shares[0]!;
+    const amount = `${coinEmoji}${result.bet}`;
+    const embed = new EmbedBuilder().setTitle('🪙 Coin Flip Results')
+      .setDescription(`The coin landed on **${landed}**.\n\n<@${winner.id}> gained ${amount}.\n<@${result.loserId}> lost ${amount}.`)
+      .setColor(leader.displayHexColor);
+    if (lobby) await lobby.finish(embed);
+    else await channel.send({ embeds: [embed] });
+  }
 }

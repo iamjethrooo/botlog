@@ -1,286 +1,93 @@
-import { setInterval, clearInterval } from '../../lib/lifecycle';
-import { ApplyOptions } from "@sapphire/decorators";
-import {
-  ApplicationCommandRegistry,
-  Args,
-  Command,
-  CommandOptions,
-  container,
-} from "@sapphire/framework";
-import { CommandInteraction, EmbedBuilder, Message, TextChannel } from "discord.js";
-import { trpcNode } from "../../trpc";
+import { ApplyOptions } from '@sapphire/decorators';
+import { Command, container, type ApplicationCommandRegistry, type Args, type CommandOptions } from '@sapphire/framework';
+import type { ChatInputCommandInteraction, Guild, Message } from 'discord.js';
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
+import { GameLobby, GameLobbyError, findGameLobby, gameActionError, gameResult, requireGameMember, unconfirmedGame } from '../../lib/gameLobby';
+import { revealRoulette } from '../../lib/rouletteReveal';
+import { trpcNode } from '../../trpc';
 
-function getRandomInt(min: number, max: number): number {
-  return Math.floor(Math.random() * (max - min + 1)) + min;
+async function eligible(guild: Guild, userId: string, channelId: string, bet: number) {
+  await requireGameMember(guild, userId, channelId);
+  const { user } = await trpcNode.user.getUserById.query({ id: userId });
+  if (user!.cash < bet) throw new GameLobbyError('You do not have enough coins for this bet.');
 }
 
-function getRouletteMessage(playerId: String, isWin: boolean) {
-  const winMessages = [
-    `<@${playerId}> pulls the trigger... *click*! Lucky shot, <@${playerId}>!`,
-    `<@${playerId}> pulls the trigger... *click*! Phew, that was a close one!`,
-    `<@${playerId}> pulls the trigger... *click*! Nice reflexes, <@${playerId}>!`,
-    `<@${playerId}> pulls the trigger... *click*! Looks like you're a survivor, <@${playerId}>!`,
-    `<@${playerId}> pulls the trigger... *click*! Wow, that was a nail-biter, but you made it, <@${playerId}>!`,
-  ];
-  const loseMessages = [
-    `<@${playerId}> pulls the trigger... *bang*! Oh no, <@${playerId}>... better luck next time.`,
-    `<@${playerId}> pulls the trigger... *bang*! Sadly, <@${playerId}> didn't make it this time.`,
-    `<@${playerId}> pulls the trigger... *bang*! It looks like luck wasn't on <@${playerId}>'s side.`,
-    `<@${playerId}> pulls the trigger... *bang*! Better luck next time, <@${playerId}>... if there is one.`,
-    `<@${playerId}> pulls the trigger... *bang*! The odds weren't in <@${playerId}>'s favor this time.`,
-  ];
-  return isWin
-    ? winMessages[Math.floor(Math.random() * winMessages.length)]
-    : loseMessages[Math.floor(Math.random() * loseMessages.length)];
+async function startRoulette(lobby: GameLobby, bet: number, coinEmoji: string) {
+  if (!lobby.begin()) return;
+  const playerIds = lobby.playerIds;
+  if (playerIds.length < 2) {
+    await lobby.finish(gameResult('⌛ Game cancelled', 'There are not enough players. No coins were moved.', false));
+    return;
+  }
+  container.client.rrActive = true;
+  try { await lobby.edit(gameResult('🎲 Russian Roulette', 'Spinning the cylinder…')); }
+  catch { lobby.close(); throw new GameLobbyError('Botlog could not update the game message, so the game could not proceed. No coins were moved.'); }
+  const loserId = playerIds[Math.floor(Math.random() * playerIds.length)]!;
+  let result;
+  try {
+    result = await trpcNode.economyGame.settleWager.mutate({ eventId: lobby.id, guildId: lobby.guild.id,
+      leaderId: lobby.leaderId, kind: 'roulette', loserId, playerIds, bet });
+  } catch {
+    await unconfirmedGame(lobby);
+    return;
+  }
+  if (result.status !== 'settled') {
+    await lobby.finish(gameResult('⌛ Game cancelled', 'A player could no longer cover the bet. No coins were moved.', false));
+    return;
+  }
+  // Payout is saved once; the reveal only edits the existing lobby message.
+  await revealRoulette(lobby, result, coinEmoji);
 }
 
-@ApplyOptions<CommandOptions>({
-  name: "russian-roulette",
-  aliases: ["rr", "russianroulette", "roulette"],
-  description: "Start a game of Russian Roulette!",
-  preconditions: ["inBotChannel", "isNotInmate"],
-})
+@ApplyOptions<CommandOptions>({ name: 'russian-roulette', aliases: ['rr', 'russianroulette', 'roulette'],
+  description: 'Start a game of Russian Roulette!', preconditions: ['inBotChannel', 'isNotInmate'] })
 export class RussianRouletteCommand extends Command {
-  public override async chatInputRun(interaction: CommandInteraction) {}
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source, interaction.options.getString('action') === 'create'
+      ? String(interaction.options.getInteger('bet') ?? 0) : interaction.options.getString('action', true)), { silentSuccess: true });
+  }
 
   public override async messageRun(message: Message, args: Args) {
-    const { client } = container;
-    let argument = await args.pick("string").catch(() => "");
-    let argumentIsNumber = false;
-    let bet = 0;
+    return this.execute(messageContext(message), await args.pick('string').catch(() => ''));
+  }
 
-    const coinEmoji = await trpcNode.setting.getByKey.mutate({
-      key: "coinEmoji",
-    });
-    const rrMinBet = await trpcNode.setting.getByKey.mutate({
-      key: "rrMinBet",
-    });
-    const rrMaxBet = await trpcNode.setting.getByKey.mutate({
-      key: "rrMaxBet",
-    });
-    const rrMaxPlayers = await trpcNode.setting.getByKey.mutate({
-      key: "rrMaxPlayers",
-    });
-    const rrWaitingTime = await trpcNode.setting.getByKey.mutate({
-      key: "rrWaitingTime",
-    });
-    const greenColor = await trpcNode.setting.getByKey.mutate({
-      key: "greenColor",
-    });
-    const redColor = await trpcNode.setting.getByKey.mutate({
-      key: "redColor",
-    });
-
+  private async execute(source: CommandContext, argument: string) {
+    if (!source.guild || source.guildId !== process.env.GUILD_ID) return source.reply("These games are only available in the bot's main server.");
+    argument = argument.toLowerCase();
+    const guild = source.guild;
     try {
-      bet = Number(argument);
-      argumentIsNumber = bet ? true : false;
-    } catch (error) {
-      console.log(error);
-    }
-
-    let user = await trpcNode.user.getUserById.query({
-      id: message.author.id,
-    });
-
-    const embed = new EmbedBuilder().setAuthor({
-      name: `${message.author.username}`,
-      iconURL: message.author.displayAvatarURL(),
-    });
-
-    const minBet = Number(rrMinBet);
-    const maxBet = Number(rrMaxBet);
-    const MAX_MEMBERS = Number(rrMaxPlayers);
-
-    const noGameOngoing = !client.intervals["rr"];
-    if (noGameOngoing && argumentIsNumber) {
-      if (bet) {
+      const existing = findGameLobby('roulette', guild.id);
+      if (existing) {
+        if (argument === 'join' || argument === 'start') return await existing.act(argument, source.author.id);
+        return source.reply(`A roulette game is already active.${existing.url ? ' ' + existing.url : ''}`);
       }
-      // Start waiting
-      if (bet < minBet) {
-        embed
-          .setDescription(`❌ The bet must be more than \`${minBet}\``)
-          .setColor(`#${redColor}`)
-          .setFooter(null);
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-        return;
-      } else if (bet > maxBet) {
-        embed
-          .setDescription(`❌ The bet must be less than \`${maxBet}\``)
-          .setColor(`#${redColor}`)
-          .setFooter(null);
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-        return;
-      }
-
-      let insufficientFunds = user!.user!.cash < bet;
-      if (insufficientFunds) {
-        embed.setDescription(`❌ You do not have enough money for the bet!`);
-        embed.setColor(`#${redColor}`);
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-        return;
-      }
-      // Start game
-      embed
-        .setDescription(
-          `A Russian Roulette game is starting!\n\nTo start the game, use the command \`bbc rr start\`.\nTo join the game, use the command \`bbc rr join\`.`
-        )
-        .setAuthor({
-          name: `${message.author.username}`,
-          iconURL: message.author.displayAvatarURL(),
-        })
-        .setColor(message.member!.displayHexColor)
-        .setFooter({ text: "Time remaining: 3 minutes or 6 members" });
-      await (message.channel as TextChannel).send({ embeds: [embed] });
-
-      // Set variables
-      client.rrBet = bet;
-      client.rrPlayers.push(message.member!.id);
-      client.rrIsOngoing = true;
-      client.timestamps["rr"] = Date.now().toString();
-      client.intervals["rr"] = setInterval(async () => {
-        if (client.rrIsOngoing) {
-          client.rrIsOngoing =
-            (Date.now() - Number(client.timestamps["rr"])) / 1000 <
-            Number(rrWaitingTime);
-          return;
-        }
-        if (client.rrPlayers.length < 2) {
-          embed
-            .setDescription(
-              `Sorry, the minimum number of players required to start a Russian roulette game is \`two\`. Please invite more players to join the game.`
-            )
-            .setAuthor(null)
-            .setColor(`#${redColor}`)
-            .setFooter(null);
-          await (message.channel as TextChannel).send({ embeds: [embed] });
-          clearInterval(client.intervals["rr"]);
-          delete client.intervals["rr"];
-
-          // Reset variables
-          client.rrBet = 0;
-          client.rrPlayers = [];
-          return;
-        }
-
-        embed
-          .setDescription(`The Russian Roulette game is starting!`)
-          .setAuthor(null)
-          .setColor(message.guild!.members.me!.displayHexColor)
-          .setFooter(null);
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-        clearInterval(client.intervals["rr"]);
-        delete client.intervals["rr"];
-
-        let currentPlayerIndex = 0;
-        let shot = false;
-        // Position of bullet in chamber
-        const bulletIndex = getRandomInt(0, client.rrPlayers.length - 1);
-        console.log(`Bullet Index: ${bulletIndex}`);
-        const losingPlayerId = client.rrPlayers[bulletIndex];
-        let roulette = setInterval(async () => {
-          let currentPlayerId = client.rrPlayers[currentPlayerIndex];
-          shot = currentPlayerIndex == bulletIndex;
-          if (shot) {
-            clearInterval(roulette);
-            embed
-              .setAuthor(null)
-              .setDescription(getRouletteMessage(currentPlayerId, false))
-              .setColor(null)
-              .setFooter(null);
-            await (message.channel as TextChannel).send({ embeds: [embed] });
-
-            const winnings = Math.round(
-              Number(client.rrBet) / (client.rrPlayers.length - 1)
-            );
-
-            let splitMessage = "";
-            for (const player of client.rrPlayers) {
-              if (player == losingPlayerId) continue;
-              splitMessage += `<@${player}> got ${coinEmoji}${winnings}\n`;
-              await trpcNode.user.addCash.mutate({
-                id: String(player),
-                cash: winnings,
-              });
-            }
-            splitMessage += `\n<@${losingPlayerId}> lost ${coinEmoji}${bet}`;
-
-            await trpcNode.user.subtractCash.mutate({
-              id: String(losingPlayerId),
-              cash: bet,
-            });
-
-            // Announce winners
-            embed
-              .setAuthor(null)
-              .setTitle(`Russian Roulette Results`)
-              .setDescription(`${splitMessage}`)
-              .setColor(null);
-            await (message.channel as TextChannel).send({ embeds: [embed] });
-
-            // Reset variables
-            client.rrBet = 0;
-            client.rrPlayers = [];
-          } else {
-            embed
-              .setAuthor(null)
-              .setDescription(getRouletteMessage(currentPlayerId, true))
-              .setColor(null)
-              .setFooter(null);
-            await (message.channel as TextChannel).send({ embeds: [embed] });
-            currentPlayerIndex++;
+      if (argument === 'join' || argument === 'start') throw new GameLobbyError('No roulette lobby is open. Create one first.');
+      const bet = Number(argument);
+      if (!argument || !Number.isInteger(bet) || bet <= 0) throw new GameLobbyError('Enter a positive whole-number bet.');
+      const [min, max, wait, capacity, coinEmoji] = await Promise.all(
+        ['rrMinBet', 'rrMaxBet', 'rrWaitingTime', 'rrMaxPlayers', 'coinEmoji'].map(key => trpcNode.setting.getByKey.mutate({ key })));
+      if (bet < Number(min) || bet > Number(max)) throw new GameLobbyError(`Choose a bet between ${min} and ${max}.`);
+      await eligible(guild, source.author.id, source.channelId, bet);
+      const lobby: GameLobby = new GameLobby({ id: source.id, kind: 'roulette', guild, channelId: source.channelId, leaderId: source.author.id,
+        waitSeconds: Number(wait), maxPlayers: Number(capacity), bet, coinEmoji: String(coinEmoji),
+        action: async (action, userId) => {
+          await eligible(guild, userId, source.channelId, bet);
+          if (action === 'start') {
+            if (userId !== lobby.leaderId) throw new GameLobbyError('Only the host can start early.');
+            if (lobby.playerIds.length < 2) throw new GameLobbyError('This game requires at least 2 players.');
+            await startRoulette(lobby, bet, String(coinEmoji));
+            return;
           }
-        }, 1000);
-      }, 1000);
-    } else if (!noGameOngoing && argument.toLocaleLowerCase() == "join") {
-      if (client.rrPlayers.includes(message.member!.id)) {
-        embed
-          .setAuthor({
-            name: `${message.author.username}`,
-            iconURL: message.author.displayAvatarURL(),
-          })
-          .setDescription(`❌ You have already joined the game!`)
-          .setColor(`#${redColor}`)
-          .setFooter(null);
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-      } else {
-        let insufficientFunds = user!.user!.cash < Number(client.rrBet);
-        if (insufficientFunds) {
-          embed.setDescription(`❌ You do not have enough money for the bet!`);
-          embed.setColor(`#${redColor}`);
-          await (message.channel as TextChannel).send({ embeds: [embed] });
-          return;
-        }
-
-        client.rrPlayers.push(message.member!.id);
-        client.rrIsOngoing = client.rrPlayers.length < MAX_MEMBERS;
-        embed
-          .setAuthor({
-            name: `${message.author.username}`,
-            iconURL: message.author.displayAvatarURL(),
-          })
-          .setDescription(`✅ You joined the game.`)
-          .setColor(`#${greenColor}`)
-          .setFooter(null);
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-      }
-    } else if (!noGameOngoing && argument.toLocaleLowerCase() == "start") {
-      // Check if user is initiator
-      if (message.member!.id == client.rrPlayers[0]) {
-        client.rrIsOngoing = false;
-      } else {
-        embed
-          .setAuthor({
-            name: `${message.author.username}`,
-            iconURL: message.author.displayAvatarURL(),
-          })
-          .setDescription(
-            `❌ Only <@${client.rrPlayers[0]}> can start the game before 3 minutes is up.`
-          )
-          .setColor(`#${redColor}`)
-          .setFooter(null);
-        await (message.channel as TextChannel).send({ embeds: [embed] });
-      }
-    }
+          lobby.addPlayer(userId);
+          if (lobby.full) await startRoulette(lobby, bet, String(coinEmoji));
+          else await lobby.refresh();
+        },
+        deadline: () => startRoulette(lobby, bet, String(coinEmoji)),
+        closed: () => { container.client.rrActive = false; },
+      });
+      await lobby.publish(payload => source.send(payload));
+    } catch (error) { return source.reply(gameActionError(error)); }
+    return;
   }
 
   public override registerApplicationCommands(
@@ -289,6 +96,36 @@ export class RussianRouletteCommand extends Command {
     registery.registerChatInputCommand({
       name: this.name,
       description: this.description,
+      options: [
+        {
+          "type": 3,
+          "name": "action",
+          "description": "Create, join, or start a game.",
+          "required": true,
+          "choices": [
+            {
+              "name": "create",
+              "value": "create"
+            },
+            {
+              "name": "join",
+              "value": "join"
+            },
+            {
+              "name": "start",
+              "value": "start"
+            }
+          ]
+        },
+        {
+          "type": 4,
+          "name": "bet",
+          "description": "Bet when creating a game.",
+          "required": false,
+          "min_value": -2147483647,
+          "max_value": 2147483647
+        }
+      ],
     });
   }
 }

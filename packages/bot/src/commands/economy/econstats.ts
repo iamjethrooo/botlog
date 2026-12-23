@@ -1,10 +1,11 @@
+import { runGuildSlash, messageContext, type CommandContext } from '../../lib/commandContext';
 import { ApplyOptions } from "@sapphire/decorators";
 import {
   ApplicationCommandRegistry,
   Command,
   CommandOptions,
 } from "@sapphire/framework";
-import { CommandInteraction, Message, EmbedBuilder, TextChannel } from "discord.js";
+import { ChatInputCommandInteraction, Message, EmbedBuilder, TextChannel } from "discord.js";
 import { trpcNode } from "../../trpc";
 
 function randomlyAdjustNumber(num: number): number {
@@ -26,27 +27,33 @@ function randomlyAdjustNumber(num: number): number {
   preconditions: ["inBotChannel"],
 })
 export class EconStatsCommand extends Command {
-  public override async chatInputRun(interaction: CommandInteraction) {}
+  public override async chatInputRun(interaction: ChatInputCommandInteraction) {
+    return runGuildSlash(interaction, source => this.execute(source));
+  }
 
   public override async messageRun(message: Message) {
+    return this.execute(messageContext(message));
+  }
+
+  private async execute(message: CommandContext) {
     // let isMod = message.member!.permissions.has("Administrator");
 
     let allItems = await trpcNode.item.getAll.query();
 
     let luckPotion = allItems.allItems.find(
-      (i) => i.name.toLowerCase() == "luck potion"
+      (i) => i.systemKey === "LUCK_POTION"
     );
 
     let fortuneAmulet = allItems.allItems.find(
-      (i) => i.name.toLowerCase() == "fortune amulet"
+      (i) => i.systemKey === "FORTUNE_AMULET"
     );
 
     let unstablePotion = allItems.allItems.find(
-      (i) => i.name.toLowerCase() == "unstable potion"
+      (i) => i.systemKey === "UNSTABLE_POTION"
     );
 
     let sentryWard = allItems.allItems.find(
-      (i) => i.name.toLowerCase() == "sentry ward"
+      (i) => i.systemKey === "SENTRY_WARD"
     );
 
     const coinEmoji = await trpcNode.setting.getByKey.mutate({
@@ -111,21 +118,21 @@ export class EconStatsCommand extends Command {
     });
 
     let userHasLuckPotion = userInventory.inventory.some(
-      (e) => e.itemId == luckPotion!.id
+      (e) => e.itemId == luckPotion?.id
     );
 
     let userHasUnstablePotion = userInventory.inventory.some(
-      (e) => e.itemId == unstablePotion!.id
+      (e) => e.itemId == unstablePotion?.id
     );
 
     let fortuneAmuletInv = userInventory.inventory.filter(
-      (i) => i.itemId == fortuneAmulet!.id
+      (i) => i.itemId == fortuneAmulet?.id
     );
     let fortuneAmuletCount =
       fortuneAmuletInv.length != 0 ? fortuneAmuletInv[0].amount : 0;
 
     let sentryWardInv = userInventory.inventory.filter(
-      (i) => i.itemId == sentryWard!.id
+      (i) => i.itemId == sentryWard?.id
     );
 
     let sentryWardCount =
@@ -229,6 +236,7 @@ export class EconStatsCommand extends Command {
     registery.registerChatInputCommand({
       name: this.name,
       description: this.description,
+      options: [],
     });
   }
 }
