@@ -1,0 +1,29 @@
+server:
+  port: 2333
+  address: 0.0.0.0
+lavalink:
+  server:
+    password: ${LAVALINK_SERVER_PASSWORD}
+    sources:
+      youtube: false
+      soundcloud: false
+      bandcamp: false
+      twitch: false
+      vimeo: false
+      nico: false
+      http: true
+      local: false
+plugins:
+  youtube:
+    enabled: true
+    allowSearch: true
+    clients: [TV, WEB]
+    clientOptions:
+      WEB:
+        playback: false
+    oauth:
+      enabled: true
+      refreshToken: ${YOUTUBE_REFRESH_TOKEN}
+logging:
+  level:
+    root: WARN

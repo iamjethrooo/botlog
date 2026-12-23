@@ -1,0 +1,11 @@
+# Development gateway smoke only. No synthetic bot command override.
+services:
+  dashboard:
+    image: botlog-bbc21-dashboard:verify
+  bot:
+    image: botlog-bbc21-bot:verify
+    environment:
+      NODE_OPTIONS: --require=/app/verify-gateway-preload.cjs
+    volumes:
+      - ./docker/verify-gateway-preload.cjs:/app/verify-gateway-preload.cjs:ro
+    restart: "no"
