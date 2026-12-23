@@ -6,15 +6,40 @@
 .env*.local
 BAK.env
 
-# BBC-29: private/local evidence and backups are not source baseline inputs.
+# Local documentation, evidence, and backups
+/.color-role/
+/.release-color-role/
+/.release-integration/
+/.release-publish/
+/scripts/bbc16-plans.txt
+/scripts/bbc16-prisma-reuse.json
+/scripts/bbc16-results.json
+/scripts/bbc19-results.json
+/docs/bbc14-giveaway-reliability.md
+/docs/bbc16-performance-investigation.md
+/docs/bbc17-atomic-economy.md
+/docs/bbc18-event-scheduler-reliability.md
+/docs/bbc19-bounded-reads.md
+/docs/bbc20-dev-redirect.png
+/docs/bbc20-local-login-and-api-urls.md
+/docs/bbc21-dev-startup-evidence.json
+/docs/bbc21-docker.md
+/docs/bbc22-continuation-evidence.json
+/docs/bbc22-deployment-and-recovery.md
+/docs/bbc22-rollback-baseline.json
+/docs/bbc22-runtime-evidence.json
+/docs/bbc23-management.md
+/docs/bbc28-docker-candidate.json
+/docs/bbc29-baseline-manifest.json
+/docs/bbc29-baseline.md
+/docs/bbc30-command-permissions.md
+/docs/dashboard-activity.md
+/docs/private/
 /dump_nov15_1254pm.bak
 /packages/bot/src/resources/other/topics.txt.bak
 /packages/bot/src/resources/other/topics.txt.bak2
 /scripts/bbc14-live-recovery-state.json
 /scripts/bbc20-live-login-state.json
-/docs/bbc20-dev-redirect.png
-/docs/bbc22-continuation-evidence.json
-/docs/bbc22-rollback-baseline.json
 # Filled Docker runtime inputs; sanitized *.env.example templates remain visible.
 /docker/*.env
 /docker/releases.json
@@ -50,6 +75,7 @@ node_modules
 
 # Debug
 logs
+/packages/bot/data/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
