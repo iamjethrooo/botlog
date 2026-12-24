@@ -22,7 +22,7 @@ async function showShop(source: ChatInputCommandInteraction | Message) {
   const [firstPage, configuredCoin] = await Promise.all([
     trpcNode.item.page.query({ page: 0 }), trpcNode.setting.getByKey.mutate({ key: 'coinEmoji' }),
   ]);
-  const coinEmoji = String(configuredCoin || '🪙');
+  const coinEmoji = String(configuredCoin || '🪙').slice(0, 100);
   let state: ShopState = { page: 0, data: firstPage };
   let busy = false, closed = false;
   const number = (value: number) => value.toLocaleString('en-US');
@@ -48,10 +48,14 @@ async function showShop(source: ChatInputCommandInteraction | Message) {
       components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder()
         .setCustomId(controls + 'back').setLabel('Back to catalog').setStyle(ButtonStyle.Secondary)));
     } else {
-      const lines = view.data.items.map((item, index) => [
-        `**${view.page * pageSize + index + 1}. ${item.emoji ?? ''} ${escapeMarkdown(item.name)}**`,
-        price(item), stock(item),
-      ].filter(line => line !== undefined).join('\n'));
+      const lines = view.data.items.map((item, index) => {
+        const availability = stock(item);
+        const heading = `**${view.page * pageSize + index + 1}. ${item.emoji ?? ''} ${escapeMarkdown(item.name)}** | ${price(item)}${availability ? ` · ${availability}` : ''}`;
+        // Four bounded summaries fit in one embed; details retain the full text.
+        const description = item.description?.replace(/\s+/g, ' ').trim() || 'No description available.';
+        const summary = description.length > 450 ? description.slice(0, 449) + '…' : description;
+        return `${heading}\n${summary}`;
+      });
       embed.setTitle('🛍️ Botlog Shop').setDescription(
         (lines.length ? lines.join('\n\n') : 'No items are available in the shop.') +
         `\n\nPurchase by name or shop number with ${inlineCode(buyCommand)}.`);

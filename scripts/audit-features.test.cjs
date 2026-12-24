@@ -382,9 +382,9 @@ test('command failure logs retain safe diagnostics and omit raw errors and reque
   const { EventEmitter } = require('node:events');
   const client = new EventEmitter(), logs = [], replies = [];
   client.music = new EventEmitter();
-  const { ErrorListeners } = load('packages/bot/src/listeners/ErrorHandling.ts', {
+  const { ErrorListeners } = load('packages/bot/src/lib/errorListeners.ts', {
     '@sapphire/framework': { container: { client } },
-    '../lib/utils/logger': { default: { error: message => logs.push(message), warn: message => logs.push(message) } },
+    './utils/logger': { default: { error: message => logs.push(message), warn: message => logs.push(message) } },
   });
   ErrorListeners();
   const privateData = 'Bearer private-token memberIds=' + guildId;
@@ -511,6 +511,27 @@ test('shop chat and slash commands browse every item in four-item pages using on
     assert.deepEqual(f.payload.allowedMentions.parse, []);
     if (slash) assert.equal(f.acknowledgements[0], 'slash');
   }
+});
+
+test('shop catalog shows compact inline prices and item descriptions', async () => {
+  const f = shopFixture(); await f.show();
+  const description = f.embed().description;
+  for (const item of f.items.slice(0, 4)) {
+    assert.ok(description.includes(item.description.replace(/\s+/g, ' ').trim()));
+  }
+  assert.match(description, /\*\*1\. [^\n]+\*\* \| 5% of your balance\n/);
+  assert.doesNotMatch(description, /\n{3,}/);
+  assert.ok(description.length <= 4096);
+});
+
+test('shop bounds long description previews but preserves the complete item detail', async () => {
+  const f = shopFixture();
+  for (const item of f.items) item.description = 'Long fixture description. '.repeat(80);
+  await f.show();
+  assert.ok(f.embed().description.length <= 4096);
+  assert.match(f.embed().description, /…/);
+  await f.click('item', { value: 80 });
+  assert.equal(f.embed().description, f.items[0].description);
 });
 
 test('shop details refresh prices and stock, retain numbering, and direct purchases to spaced chat commands', async () => {

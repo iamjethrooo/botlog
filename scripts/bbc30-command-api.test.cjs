@@ -135,10 +135,10 @@ test('permission read/write errors, invalid JSON and network failures stay error
   }
   for(const options of [{network:true},{invalidJSON:true}]) await assert.rejects(fixture(options).caller.getCommandPermissions(input),{code:'INTERNAL_SERVER_ERROR'});
 });
-test('toggle set is exactly the 18 unchanged bot-enforced command names',()=>{
+test('toggle set contains all 19 bot-enforced music command names',()=>{
   const router=source('packages/api/src/routers/command.ts');
   const names=Array.from(router.match(/const toggleableCommands = new Set\(\[([\s\S]*?)\]\)/)[1].matchAll(/"([a-z]+)"/g),m=>m[1]);
-  const expected=['bassboost','karaoke','leave','lyrics','move','nightcore','pause','play','queue','remove','resume','seek','shuffle','skip','skipto','summon','vaporwave','volume'];
+  const expected=['autoplay','bassboost','karaoke','leave','lyrics','move','nightcore','pause','play','queue','remove','resume','seek','shuffle','skip','skipto','summon','vaporwave','volume'];
   assert.deepEqual(names,expected);
   for(const name of names) assert.match(source('packages/bot/src/commands/music/'+name+'.ts'),/isCommandDisabled/);
 });

@@ -3,12 +3,10 @@ import { container } from "@sapphire/framework";
 import type { Queue } from "../queue/Queue";
 import {
   Message,
-  ActionRowBuilder,
-  ButtonBuilder,
   EmbedBuilder,
-  ButtonStyle,
 } from "discord.js";
 import buttonsCollector, { deletePlayerEmbed } from "./buttonsCollector";
+import { playerControls } from './playerControls';
 
 export async function embedButtons(
   embed: EmbedBuilder,
@@ -19,35 +17,16 @@ export async function embedButtons(
   await deletePlayerEmbed(queue);
 
   const { client } = container;
-  const tracks = await queue.tracks();
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setCustomId("playPause")
-      .setLabel("Play/Pause")
-      .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId("stop")
-      .setLabel("Stop")
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId("next")
-      .setLabel("Next")
-      .setStyle(ButtonStyle.Primary)
-      .setDisabled(!tracks.length ? true : false),
-    new ButtonBuilder().setCustomId("volumeUp").setLabel("Vol+"),
-    new ButtonBuilder()
-      .setCustomId("volumeDown")
-      .setLabel("Vol-")
-      .setStyle(ButtonStyle.Primary)
-  );
+  const controls = await playerControls(queue);
 
   const channel = await queue.getTextChannel();
   if (!channel) return;
   await channel
     .send({
       embeds: [embed],
-      components: [row],
+      components: controls,
       content: message,
+      allowedMentions: { parse: [] },
     })
     .then(async (message: Message) => {
       const queue = client.music.queues.get(message.guild!.id);

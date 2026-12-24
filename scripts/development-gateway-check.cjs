@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { parse } = require('dotenv');
 const root = path.resolve(__dirname, '..');
 const source = parse(fs.readFileSync(process.env.BOTLOG_DEVELOPMENT_ENV_FILE || path.join(root, '.env')));
@@ -200,6 +200,20 @@ async function main() {
     return audioRegistration ? evidence.completed : evidence.gatewayReady && evidence.coreReady;
   }, 'Packaged development checks did not complete', audioRegistration ? 900 : 90);
   report.evidence = evidence; report.node = docker(['exec', bot, 'node', '--version']);
+  stage = 'startup warning verification';
+  const startup = spawnSync('docker', [...dockerPrefix, 'logs', bot], {
+    env: environment, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024,
+  });
+  assert.equal(startup.status, 0, 'Development startup diagnostics unavailable');
+  const logs = String(startup.stdout || '') + String(startup.stderr || '');
+  // Keep private logs out of reports; retain only the warning counts being checked.
+  report.startupWarnings = {
+    emptyModules: (logs.match(/\[EMPTY_MODULE\]/g) || []).length,
+    deprecatedReady: (logs.match(/DeprecationWarning: The ready event/g) || []).length,
+  };
+  assert.equal(report.startupWarnings.emptyModules, 0, 'Development bot has empty loader modules');
+  assert.equal(report.startupWarnings.deprecatedReady, 0, 'Development bot uses deprecated Discord ready');
+  console.log('PASS: actual development startup has no empty-module or deprecated-ready warnings');
   if (audioRegistration) {
     stage = 'development command readback';
     assert.deepEqual(evidence.commandErrors, []);

@@ -1,6 +1,6 @@
 import { ApplyOptions } from "@sapphire/decorators";
 import { Listener, ListenerOptions, container } from "@sapphire/framework";
-import { type Client, type GuildMember, type TextChannel } from "discord.js";
+import { Events, type Client, type GuildMember, type TextChannel } from "discord.js";
 import { trpcNode } from "../trpc";
 import { completeGiveaway } from "../lib/giveawayCompletion";
 import { giveawayChannel } from "../lib/giveawayLocation";
@@ -20,7 +20,7 @@ const retryDelay = 30_000;
 
 @ApplyOptions<ListenerOptions>({
   once: true,
-  event: "ready",
+  event: Events.ClientReady,
 })
 export class ReadyListener extends Listener {
   public override async run(client: Client) {

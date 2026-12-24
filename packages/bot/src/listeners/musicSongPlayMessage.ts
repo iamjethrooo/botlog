@@ -20,7 +20,8 @@ export class MusicSongPlayMessageListener extends Listener {
       queue.player.volume,
       tracks,
       tracks.at(-1),
-      queue.paused
+      queue.paused,
+      await queue.getAutoplay()
     );
 
     await embedButtons(await NowPlaying.NowPlayingEmbed(), queue, track);

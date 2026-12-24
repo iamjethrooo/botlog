@@ -1,5 +1,5 @@
 // Inspired from skyra's queue(when it had a music feature)
-import { clearTimeout } from '../../lifecycle';
+import { clearTimeout, setTimeout } from '../../lifecycle';
 import type {
   CommandInteraction,
   Guild,
@@ -7,7 +7,7 @@ import type {
   TextChannel,
   VoiceChannel
 } from 'discord.js';
-import type { Song } from './Song';
+import { Song } from './Song';
 import type { Track } from '@lavaclient/types/v3';
 import type { DiscordResource, Player, Snowflake } from 'lavaclient';
 import { container } from '@sapphire/framework';
@@ -62,11 +62,14 @@ interface QueueKeys {
   readonly volume: string;
   readonly text: string;
   readonly embed: string;
+  readonly autoplay: string;
 }
 
 export class Queue {
   public readonly keys: QueueKeys;
   private skipped: boolean;
+  private autoplayPending = false;
+  private recentTracks: string[] = [];
 
   public constructor(
     public readonly store: QueueStore,
@@ -81,7 +84,8 @@ export class Queue {
       replay: `music.${this.guildID}.replay`,
       volume: `music.${this.guildID}.volume`,
       text: `music.${this.guildID}.text`,
-      embed: `music.${this.guildID}.embed`
+      embed: `music.${this.guildID}.embed`,
+      autoplay: `music.${this.guildID}.autoplay`
     };
 
     this.skipped = false;
@@ -181,6 +185,10 @@ export class Queue {
     try {
       await this.player.setVolume(await this.getVolume());
       await this.player.play(np.song.track);
+      if (np.song.identifier) {
+        this.recentTracks.push(np.song.identifier);
+        this.recentTracks = this.recentTracks.slice(-20);
+      }
     } catch {
       Logger.error('Could not start audio playback.');
       try {
@@ -401,6 +409,8 @@ export class Queue {
     // If it was skipped, set replay back to false.
     if (replaying) await this.setReplay(false);
 
+    const previous = !failed ? await this.getCurrentTrack() : null;
+    const player = this.player;
     // Removes the next entry from the list and sets it as the current track.
     const entry = await this.store.redis.rpopset(
       this.keys.next,
@@ -411,11 +421,59 @@ export class Queue {
       await this.refresh();
       return this.start(false);
     }
+    if (previous && await this.tryAutoplay(previous)) return true;
+    // A user may have queued a track or left during the recommendation lookup.
+    if (this.player !== player || await this.getCurrentTrack()) return false;
     if (this.player) {
       if (this.player.playing) await this.player.stop();
       this.client.emit('musicFinish', this, false, failed);
     }
     return false;
+  }
+
+  public async getAutoplay(): Promise<boolean> {
+    return (await this.store.redis.get(this.keys.autoplay)) === '1';
+  }
+
+  public async setAutoplay(enabled: boolean): Promise<void> {
+    if (enabled) await this.store.redis.set(this.keys.autoplay, '1');
+    else await this.store.redis.del(this.keys.autoplay);
+    await this.refresh();
+  }
+
+  private async tryAutoplay(previous: Song): Promise<boolean> {
+    if (this.autoplayPending || previous.sourceName !== 'youtube' ||
+        !/^[A-Za-z0-9_-]{11}$/.test(previous.identifier) || !await this.getAutoplay()) return false;
+    const player = this.player;
+    if (!player) return false;
+    this.autoplayPending = true;
+    let deadline: NodeJS.Timeout | undefined;
+    try {
+      const result = await Promise.race([
+        this.store.client.loadTracks(`https://www.youtube.com/watch?v=${previous.identifier}&list=RD${previous.identifier}`),
+        new Promise<never>((_resolve, reject) => {
+          deadline = setTimeout(() => reject(new Error('Autoplay lookup timed out.')), 10000);
+        }),
+      ]);
+      if (this.player !== player || result.loadType !== 'PLAYLIST_LOADED') return false;
+      const candidate = result.tracks.find(track => track.info.sourceName === 'youtube' &&
+        !track.info.isStream && track.info.identifier !== previous.identifier &&
+        !this.recentTracks.includes(track.info.identifier));
+      if (!candidate) return false;
+      const song = new Song(candidate, Date.now(), { name: 'Autoplay' });
+      const claimed = await this.store.redis.autoplayclaim(
+        this.keys.next, this.keys.current, this.keys.autoplay, this.stringifySong(song)
+      );
+      if (!claimed || this.player !== player) return false;
+      await this.refresh();
+      return this.start();
+    } catch {
+      Logger.warn('Autoplay could not continue the queue.');
+      return false;
+    } finally {
+      clearTimeout(deadline);
+      this.autoplayPending = false;
+    }
   }
 
   public count(): Promise<number> {
@@ -459,10 +517,12 @@ export class Queue {
       .pexpire(this.keys.volume, kExpireTime)
       .pexpire(this.keys.text, kExpireTime)
       .pexpire(this.keys.embed, kExpireTime)
+      .pexpire(this.keys.autoplay, kExpireTime)
       .exec();
   }
 
   public clear(): Promise<number> {
+    this.recentTracks = [];
     return this.store.redis.del(
       this.keys.next,
       this.keys.position,
@@ -472,7 +532,8 @@ export class Queue {
       this.keys.replay,
       this.keys.volume,
       this.keys.text,
-      this.keys.embed
+      this.keys.embed,
+      this.keys.autoplay
     );
   }
 

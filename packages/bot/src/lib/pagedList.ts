@@ -1,8 +1,8 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, type ChatInputCommandInteraction, type Message } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, type ChatInputCommandInteraction, type ButtonInteraction, type Message } from 'discord.js';
 import { trackCollector, isStopping } from './lifecycle';
 
 type Page = { lines: string[]; hasMore: boolean; footer?: string };
-export async function pagedList(source: ChatInputCommandInteraction | Message, title: string, fetchPage: (page: number) => Promise<Page>) {
+export async function pagedList(source: ChatInputCommandInteraction | ButtonInteraction | Message, title: string, fetchPage: (page: number) => Promise<Page>) {
   const interaction = 'deferReply' in source ? source : null;
   if (interaction && !interaction.deferred && !interaction.replied) await interaction.deferReply();
   let page = 0, busy = false;

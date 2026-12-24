@@ -12,6 +12,7 @@ export class NowPlayingEmbed {
   queue?: Song[];
   last?: Song;
   paused?: Boolean;
+  autoplay: boolean;
 
   public constructor(
     track: Song,
@@ -20,7 +21,8 @@ export class NowPlayingEmbed {
     volume: number,
     queue?: Song[],
     last?: Song,
-    paused?: Boolean
+    paused?: Boolean,
+    autoplay = false
   ) {
     this.track = track;
     this.position = position;
@@ -29,6 +31,7 @@ export class NowPlayingEmbed {
     this.queue = queue;
     this.last = last;
     this.paused = paused;
+    this.autoplay = autoplay;
   }
 
   public async NowPlayingEmbed(): Promise<EmbedBuilder> {
@@ -83,7 +86,8 @@ export class NowPlayingEmbed {
         value: `${volumeIcon} ${this.volume}%`,
         inline: true
       },
-      { name: 'Duration', value: durationText, inline: true }
+      { name: 'Duration', value: durationText, inline: true },
+      { name: 'Autoplay', value: this.autoplay ? 'On · related tracks' : 'Off', inline: true }
     ];
 
     if (this.queue?.length) {
@@ -97,16 +101,20 @@ export class NowPlayingEmbed {
         },
         {
           name: 'Next',
-          value: `[${this.queue[0].title}](${this.queue[0].uri})`,
+          value: `[${this.queue[0].title}](${this.queue[0].uri})`.slice(0, 1024),
           inline: false
         }
       );
+    } else {
+      embedFieldData.push({ name: 'Queue', value: this.autoplay
+        ? 'No upcoming tracks · autoplay will look for a related track.'
+        : 'No upcoming tracks · use /play to add more.', inline: false });
     }
     const baseEmbed = new EmbedBuilder()
       .setTitle(
         `${this.paused ? ':pause_button: ' : ':arrow_forward: '} ${
           this.track.title
-        }`
+        }`.slice(0, 256)
       )
       .setAuthor({
         name: sourceTxt,
@@ -118,7 +126,7 @@ export class NowPlayingEmbed {
       .addFields(embedFieldData)
       .setTimestamp(this.track.added ?? Date.now())
       .setFooter({
-        text: `Requested By ${this.track.requester?.name}`,
+        text: `Requested by ${this.track.requester?.name || 'a listener'}`,
         iconURL: userAvatar
       });
 

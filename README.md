@@ -126,6 +126,12 @@ connectivity, then removes only its labelled resources and temporary credentials
 It never uses the configured application database URL. Audio is pointed at an
 unavailable loopback endpoint, so this does not verify Lavalink or playback.
 
+Bot builds clear `dist` before compiling so removed commands and helpers cannot
+leave stale loader modules behind. Startup uses Discord's `clientReady` event,
+and the error-listener helper lives in `packages/bot/src/lib/errorListeners.ts`
+instead of the automatically loaded listener directory. The development gateway
+check also rejects empty-module and deprecated-ready startup warnings.
+
 ## Production setup
 
 Production runs the bot, dashboard, and Redis in the `botlog-production` Docker Compose project. In Docker database mode, PostgreSQL is part of the same project. Before updating it, verify backups and keep the currently deployed manifest for rollback. Preserve the reviewed database mode and existing volume when updating application images.
@@ -325,8 +331,9 @@ processing the same queue concurrently.
 Shop, inventory, leaderboard, giveaway participants, coin history, and activity
 views load bounded pages. Buy autocomplete returns up to 25 matching items.
 
-`bbc shop` shows four items per page, with a menu for full item descriptions,
-prices, and stock. Unlimited items omit stock from both the catalog and details;
+`bbc shop` shows four items per page with compact inline prices and description
+previews. Use the item menu for full descriptions, prices, and stock. Unlimited
+items omit stock from both the catalog and details;
 sold-out items remain visible. Previous, Next, item selection, and Back edit the
 same message. Only the requester can use these controls, and they expire after
 two minutes. Item selection refreshes the page so details show current prices
@@ -610,6 +617,42 @@ clear response when no upcoming tracks remain. Positions used by `/remove`,
 the current track is separate. `/move` confirms the new position, and `/skip`
 reports when there is no current track to skip.
 
+Use `/play query:<YouTube playlist URL>` to add the available tracks in playlist
+order. A watch or shortened YouTube link containing `list=` imports the whole
+playlist; remove `list=` to request just that video. The reply reports the number
+of tracks returned by Lavalink and where they were added. Private, unavailable,
+or empty playlists receive an explanation. Playlist size and unavailable-item
+handling depend on the provider's returned results; missing tracks are not
+reconstructed. An unsuccessful lookup does not make the bot join voice.
+
+YouTube Music share links work in `/play` too: a `music.youtube.com/watch?v=...`
+song link adds one track; playlist links and album links containing `list=` add
+the available playlist tracks. Share parameters such as `si=` are ignored.
+As with regular YouTube links, a song link that includes `list=` imports the
+playlist; remove that parameter to add only the song. Direct Music `browse/`
+pages are not converted into playlists; use the album or playlist's share link
+containing `list=`.
+
+Autoplay is off by default. Run `/autoplay enabled:true` or use **Autoplay: Off**
+on the player to enable related YouTube tracks for the current voice session.
+When the manual queue runs out, including after skipping the last track, the bot
+requests a related-track mix and selects one non-live track not among the last
+20 tracks remembered by this running process. Manually queued or already-playing
+tracks take priority. Lookup failures, no new candidates, or a ten-second timeout
+end playback while keeping the bot in voice. Failed playback does not trigger
+more autoplay attempts. `/autoplay enabled:false` stops future recommendations;
+it does not interrupt the current track. **Stop & Leave** and `/leave` clear the
+setting. The setting is stored alongside the queue in Redis with its existing
+two-day inactivity expiry; no database migration is required.
+
+The player has separate **Pause/Resume**, **Skip**, **Stop & Leave**, volume,
+**View Queue**, **Shuffle**, and autoplay controls. Queue browsing from the player
+is private to the requester. Controls acknowledge clicks before slow operations,
+report failures, and reject users outside the bot's voice channel or controls
+belonging to a replaced player. Both the queue view and player show autoplay's
+current state. The dashboard's command management can enable or disable the new
+`/autoplay` command like the other music commands.
+
 Start the audio project through the approved rollout with
 `docker --context desktop-linux compose --env-file NUL -p botlog-production-audio -f docker/lavalink.compose.yml up -d --no-build --pull never --wait`.
 Keep the previous bot runtime file, command-toggle settings, pinned images, and
@@ -617,6 +660,16 @@ audio configuration for recovery. Rollback restores those bot settings and stops
 the audio project; it does not restore an older database. Keep the audio runtime
 files with the private release records, since the application's database backup
 does not preserve this separate service's configuration.
+
+The production audio rollout on 24 December 2026 pins YouTube plugin commit
+`aec0f81f607d3a1a74065255d8b2e5557854cbe0`. Its private configuration uses `TV`
+for playback, `WEB` for search with playback disabled, and a separate production
+account under `plugins.youtube.oauth.tv.refreshToken`. The checked-in OAuth
+template above targets stable plugin 1.18.2, whose token setting is instead
+`plugins.youtube.oauth.refreshToken`. Use the schema matching the pinned plugin.
+Startup, production-account token refresh, and automatic bot reconnection were
+verified for this rollout; provider playback remains unverified. The previous
+plugin and runtime files are retained with the private audio release records.
 
 Under **Service monitoring**, choose an operator text channel and enable alerts.
 They are disabled by default. The bot checks Discord, Redis, the audio connection,
@@ -725,8 +778,8 @@ absolute plugin `file` path, its verified `sha256`, and the full commit hash as
 plugin startup, HTTP voice playback, OAuth loading/refresh, and YouTube metadata;
 it does not play YouTube or Spotify audio. It adapts the snapshot's OAuth 2.0
 schema (`oauth.tv.refreshToken`) in the temporary development config and expects
-the `/youtube` endpoint's token-list response. The 1.18.2 templates and production
-configuration remain unchanged. Passing this check does not establish working
+the `/youtube` endpoint's token-list response. This check leaves the 1.18.2
+templates and production configuration unchanged. Passing it does not establish working
 YouTube playback or approve a production upgrade.
 
 The snapshot metadata check covers both a direct video URL and text search

@@ -12,6 +12,7 @@ interface RedisCommand {
 }
 
 const commands: RedisCommand[] = [
+  { name: 'autoplayclaim', keys: 3 },
   {
     name: 'lmove',
     keys: 1
@@ -32,6 +33,7 @@ const commands: RedisCommand[] = [
 
 //@ts-ignore
 export interface ExtendedRedis extends Redis {
+  autoplayclaim: (upcoming: RedisKey, current: RedisKey, enabled: RedisKey, song: string) => Promise<number>;
   lmove: (key: RedisKey, from: number, to: number) => Promise<'OK'>;
   lremat: (key: RedisKey, index: number) => Promise<'OK'>;
   lshuffle: (key: RedisKey, seed: number) => Promise<'OK'>;

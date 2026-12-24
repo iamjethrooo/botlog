@@ -7,7 +7,6 @@ import {
 import { ApplicationCommandOptionType, ChatInputCommandInteraction } from "discord.js";
 import { container } from "@sapphire/framework";
 import searchSong from "../../lib/utils/music/searchSong";
-import type { Song } from "../../lib/utils/queue/Song";
 import { musicTests } from '../../lib/musicTest';
 
 @ApplyOptions<CommandOptions>({
@@ -36,10 +35,14 @@ export class PlayCommand extends Command {
     if (!music.ws.active || !music.ws.session)
       return interaction.editReply('Botlog is not connected to the audio server. Try again after it reconnects; contact an administrator if it stays offline.');
 
-    // had a precondition make sure the user is infact in a voice channel
+    const [message, tracks] = await searchSong(query, interaction.user);
+    if (!tracks.length) return interaction.editReply({ content: message, allowedMentions: { parse: [] } });
+
+    // Recheck voice state after a potentially slow playlist lookup.
     const voiceChannel = interaction.guild?.voiceStates?.cache?.get(
       interaction.user.id
     )?.channel!;
+    if (!voiceChannel) return interaction.editReply('Join a voice channel before adding music.');
 
     let queue = music.queues.get(interaction.guildId!);
     await queue.setTextChannelID(interaction.channel!.id);
@@ -49,21 +52,12 @@ export class PlayCommand extends Command {
       await player.voice.connect(voiceChannel.id, { deafened: true });
     }
 
-    let tracks: Song[] = [];
-    let message: string = "";
-
-    const trackTuple = await searchSong(query, interaction.user);
-    if (!trackTuple[1].length) {
-      return await interaction.followUp({ content: trackTuple[0] as string }); // error
-    }
-    message = trackTuple[0];
-    tracks.push(...trackTuple[1]);
-
+    const ahead = (await queue.count()) + ((await queue.getCurrentTrack()) ? 1 : 0);
     await queue.add(tracks);
 
     const current = await queue.getCurrentTrack();
     if (!current) {
-      await queue.start();
+      if (!await queue.start()) return interaction.editReply('The tracks loaded, but playback could not start. Check the audio connection and try again.');
     } else {
       client.emit(
         "musicSongPlayMessage",
@@ -72,9 +66,8 @@ export class PlayCommand extends Command {
       );
     }
 
-    const track = await queue.getCurrentTrack();
-    if (!track) return;
-    return await interaction.followUp({ content: message });
+    return interaction.editReply({ content: `${message}\n${ahead ? `Added after ${ahead} existing track${ahead === 1 ? '' : 's'}.` : 'Starting playback.'} Use /queue to view the order.`,
+      allowedMentions: { parse: [] } });
   }
 
   public override registerApplicationCommands(

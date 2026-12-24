@@ -2,11 +2,11 @@ import {
   ApplicationCommandRegistries,
   RegisterBehavior,
 } from "@sapphire/framework";
-import type { NewsChannel, TextChannel, ThreadChannel } from "discord.js";
+import { Events, type NewsChannel, type TextChannel, type ThreadChannel } from "discord.js";
 import buttonsCollector from "./lib/utils/music/buttonsCollector";
 import { ExtendedClient } from "./structures/ExtendedClient";
 import Logger from "./lib/utils/logger";
-import { ErrorListeners } from "./listeners/ErrorHandling";
+import { ErrorListeners } from "./lib/errorListeners";
 import * as fs from "fs";
 import { beginShutdown, drainWork } from "./lib/lifecycle";
 import { once } from "events";
@@ -40,7 +40,7 @@ healthServer.listen(3002, process.env.BOT_HEALTH_HOST || "127.0.0.1");
 
 ErrorListeners();
 
-client.on("ready", async () => {
+client.on(Events.ClientReady, async () => {
   client.user?.setStatus("online");
 
   // Players require a Lavalink session. Wait for it before restoring queues.

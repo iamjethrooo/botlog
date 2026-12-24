@@ -152,7 +152,7 @@ test('voice handshakes include the DAVE channel ID in either event order and ign
   }
 });
 
-function queueFixture() {
+function queueFixture(timers = { clearTimeout, setTimeout }) {
   const exports = {}, client = new EventEmitter(), players = new Map(), events = [], played = [];
   client.leaveTimers = {};
   const current = { track: 'saved-encoded-track', title: 'Saved song' };
@@ -163,10 +163,13 @@ function queueFixture() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, require(id) {
     if (id === '@sapphire/framework') return { container: { client } };
-    if (id === '../../lifecycle') return { clearTimeout };
+    if (id === '../../lifecycle') return timers;
     if (id === '../music/buttonsCollector') return { deletePlayerEmbed: async () => {} };
     if (id === '../logger') return { default: { error() {}, warn() {} } };
     if (id === '../../../trpc') return { trpcNode: {} };
+    if (id === './Song') return { Song: class { constructor(track, added, requester) {
+      Object.assign(this, track.info, { track: track.track, added, requester });
+    } } };
     return require(id);
   } });
   const player = new EventEmitter(); Object.assign(player, { playing: true,
@@ -204,6 +207,91 @@ test('skip-to follows displayed positions in the reversed Redis queue', async ()
     assert.deepEqual(entries.map(entry => JSON.parse(entry).title),
       [4, 3, 2, 1].filter(number => number > position).map(number => `Track ${number}`));
   }
+});
+
+function autoplayFixture({ enabled = true, timers } = {}) {
+  const f = queueFixture(timers);
+  f.queue.createPlayer();
+  let current = { track: 'seed-track', identifier: 'aaaaaaaaaaa', sourceName: 'youtube', title: 'Seed' };
+  let lookups = 0, claims = 0, queued = false;
+  f.queue.getCurrentTrack = async () => current;
+  f.queue.refresh = async () => {};
+  f.queue.store.redis.get = async key => key.endsWith('.autoplay') && enabled ? '1' : null;
+  f.queue.store.redis.rpopset = async () => { current = null; return null; };
+  f.queue.store.redis.autoplayclaim = async (_next, _current, _enabled, song) => {
+    claims++;
+    if (!enabled || current || queued) return 0;
+    current = JSON.parse(song); return 1;
+  };
+  const result = { loadType: 'PLAYLIST_LOADED', tracks: ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc'].map(identifier => ({
+    track: identifier, info: { identifier, sourceName: 'youtube', isStream: false, title: 'Related fixture' },
+  })) };
+  f.queue.store.client.loadTracks = async query => { lookups++; assert.match(query, /list=RD/); return result; };
+  return { ...f, result, lookups: () => lookups, claims: () => claims, current: () => current,
+    disable() { enabled = false; }, manual(value) { current = value; }, queued() { queued = true; } };
+}
+
+test('autoplay is opt-in and continues only after manual tracks are exhausted', async () => {
+  const off = autoplayFixture({ enabled: false });
+  await off.queue.next();
+  assert.equal(off.lookups(), 0); assert.equal(off.claims(), 0);
+  const manual = autoplayFixture();
+  const manualTrack = { track: 'manual-track', identifier: 'ddddddddddd', sourceName: 'youtube', title: 'Manual fixture' };
+  manual.queue.store.redis.rpopset = async () => { manual.manual(manualTrack); return JSON.stringify(manualTrack); };
+  await manual.queue.next();
+  assert.equal(manual.lookups(), 0); assert.deepEqual(manual.played, ['manual-track']);
+  const f = autoplayFixture();
+  await f.queue.start(); // Record the seed in the recent-track history.
+  await f.queue.next();
+  assert.equal(f.current().identifier, 'bbbbbbbbbbb');
+  assert.equal(f.current().requester.name, 'Autoplay');
+  await f.queue.next();
+  assert.equal(f.current().identifier, 'ccccccccccc');
+  assert.equal(f.lookups(), 2);
+  assert.deepEqual(f.played, ['seed-track', 'bbbbbbbbbbb', 'ccccccccccc']);
+});
+
+test('autoplay never retries failed playback or replaces manually queued/playing tracks', async () => {
+  const failed = autoplayFixture(); await failed.queue.next({ failed: true });
+  assert.equal(failed.lookups(), 0);
+  for (const change of ['disable', 'queued', 'playing', 'left']) {
+    const f = autoplayFixture();
+    let release;
+    const barrier = new Promise(resolve => { release = resolve; });
+    f.queue.store.client.loadTracks = async () => { await barrier; return f.result; };
+    const next = f.queue.next();
+    await new Promise(setImmediate);
+    if (change === 'disable') f.disable();
+    if (change === 'queued') f.queued();
+    if (change === 'playing') f.manual({ identifier: 'manual' });
+    if (change === 'left') f.queue.store.client.players.resolve = () => undefined;
+    release(); await next;
+    assert.equal(f.played.length, 0, change);
+    if (change === 'playing') assert.equal(f.current().identifier, 'manual');
+  }
+});
+
+test('autoplay exits cleanly when the provider fails or returns no new candidates', async () => {
+  for (const scenario of ['error', 'empty', 'duplicate']) {
+    const f = autoplayFixture();
+    f.queue.store.client.loadTracks = async () => {
+      if (scenario === 'error') throw Error('Synthetic provider failure');
+      return { loadType: 'PLAYLIST_LOADED', tracks: scenario === 'empty' ? [] : [f.result.tracks[0]] };
+    };
+    await f.queue.next();
+    assert.equal(f.claims(), 0); assert.equal(f.played.length, 0);
+    assert.deepEqual(f.events, ['finish']);
+  }
+});
+
+test('an autoplay lookup timeout does not claim or play a late result', async () => {
+  const f = autoplayFixture({ timers: { setTimeout: callback => { queueMicrotask(callback); return 0; }, clearTimeout() {} } });
+  let release;
+  f.queue.store.client.loadTracks = () => new Promise(resolve => { release = resolve; });
+  await f.queue.next();
+  assert.deepEqual(f.events, ['finish']);
+  release(f.result); await new Promise(setImmediate);
+  assert.equal(f.claims(), 0); assert.equal(f.played.length, 0);
 });
 
 test('a failed audio start leaves the queue without announcing a playing song', async () => {
@@ -278,7 +366,8 @@ test('pause and resume stay connected without an inactivity timer; Stop still le
   let paused = false, left = false, updates = 0;
   const queue = { guildID: 'fixture', get paused() { return paused; },
     getTextChannel: async () => ({}), pause: async () => { paused = true; }, resume: async () => { paused = false; },
-    leave: async () => { left = true; }, tracks: async () => [],
+    leave: async () => { left = true; }, tracks: async () => [], getAutoplay: async () => false,
+    getCurrentTrack: async () => ({ title: 'Fixture' }),
     player: { adjustedPosition: 0, track: null, volume: 20, get paused() { return paused; } } };
   const client = { music: { queues: { get: () => queue } }, leaveTimers: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('packages/bot/src/lib/utils/music/buttonsCollector.ts', 'utf8'), {
@@ -286,6 +375,8 @@ test('pause and resume stay connected without an inactivity timer; Stop still le
   }).outputText, { exports, require(id) {
     if (id === '@sapphire/framework') return { container: { client } };
     if (id === './NowPlayingEmbed') return { NowPlayingEmbed: class { async NowPlayingEmbed() { return {}; } } };
+    if (id === './playerControls') return { playerControls: async () => [] };
+    if (id === './queueDisplay') return { showQueue: async () => {} };
     if (id === '../logger') return { default: { error() {} } };
     if (id === '../../lifecycle') return { trackCollector: value => value, isStopping: () => false,
       setTimeout: () => { throw Error('Unexpected pause inactivity timer'); }, clearTimeout() {} };
@@ -295,7 +386,7 @@ test('pause and resume stay connected without an inactivity timer; Stop still le
     member: { voice: { channel: { members: new Map([['user', {}]]) } } } };
   await exports.default(message, {});
   const [collect] = collector.listeners('collect');
-  const interaction = { customId: 'playPause', user: { id: 'user' }, update: async () => { updates++; } };
+  const interaction = { customId: 'playPause', user: { id: 'user' }, deferUpdate: async () => {}, editReply: async () => { updates++; } };
   await collect(interaction);
   assert.equal(paused, true); assert.equal(left, false);
   assert.equal(Object.keys(client.leaveTimers).length, 0);
@@ -430,6 +521,8 @@ test('disconnect embed cleanup cannot erase a replacement embed after an awaited
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, require(id) {
     if (id === './NowPlayingEmbed') return { NowPlayingEmbed: class {} };
+    if (id === './playerControls') return {};
+    if (id === './queueDisplay') return {};
     if (id === '../logger') return { default: { error() {} } };
     if (id === '../../lifecycle') return {};
     return require(id);

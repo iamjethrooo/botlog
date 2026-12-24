@@ -18,7 +18,7 @@ function load(file, dependencies) {
 }
 
 const track = { title: 'Fixture current track', uri: 'https://example.invalid/current', isSeekable: true, length: 10000 };
-function fixture(name, options = {}) {
+function fixture(name, options = {}, searchResult = ['Fixture queued', [track]]) {
   const responses = [], calls = [], events = [], pending = [], collectors = [];
   const call = (method, value) => { calls.push({ method, value }); };
   let current = track;
@@ -33,27 +33,29 @@ function fixture(name, options = {}) {
     guild: { id: 'guild', voiceStates: { cache: new Map([['user', { channel: { id: 'voice', name: 'Fixture voice' } }]]) },
       members: { fetch: async () => ({ voice: { channel: { id: 'voice' } } }) } },
     channel: { id: 'text' }, options: {
-      getInteger: key => options[key], getNumber: key => options[key], getString: key => options[key],
+      getInteger: key => options[key], getNumber: key => options[key], getString: key => options[key], getBoolean: key => options[key],
     }, deferReply: async () => { interaction.deferred = true; },
     reply: async payload => { interaction.replied = true; responses.push(payload); return message; },
     editReply: async payload => { responses.push(payload); return message; },
     followUp: async payload => { responses.push(payload); return message; } };
   const queue = { player, getCurrentTrack: async () => current, tracks: async () => upcoming, count: async () => upcoming.length,
+    getAutoplay: async () => false, setAutoplay: async value => call('autoplay', value),
     setTextChannelID: async () => {}, createPlayer: () => player,
     pause: async i => { call('pause'); player.paused = true; if (i) client.emit('musicSongPause', i); },
     resume: async i => { call('resume'); player.paused = false; if (i) client.emit('musicSongResume', i); },
     next: async value => call('next', value), skipTo: async value => call('skipTo', value),
     moveTracks: async (...value) => call('move', value), removeAt: async value => call('remove', value),
     shuffleTracks: async () => call('shuffle'), setVolume: async value => call('volume', value),
-    leave: async () => call('leave'), add: async value => call('add', value), start: async () => call('start') };
+    leave: async () => call('leave'), add: async value => call('add', value), start: async () => { call('start'); return true; } };
   const client = { music: { queues: { get: () => queue }, players: { resolve: () => player, has: () => true }, ws: { active: true, session: {} } },
     emit(event, ...args) { events.push(event); if (listeners[event]) pending.push(listeners[event].run(...args)); } };
   const framework = { Command: class {}, Listener: class {}, container: { client } };
   const dependencies = {
     '@sapphire/decorators': { ApplyOptions: () => value => value }, '@sapphire/framework': framework, 'discord.js': discord,
     '../../lib/musicTest': { musicTests: new Set() },
-    '../../lib/utils/music/searchSong': { default: async () => ['Fixture queued', [track]] },
+    '../../lib/utils/music/searchSong': { default: async () => searchResult },
     '../../lib/utils/logger': { default: { error() {} } },
+    '../../lib/utils/music/playerControls': { refreshPlayerControls: async () => {} },
     'genius-discord-lyrics': { GeniusLyrics: class { async fetchLyrics() { call('lyrics'); return 'Synthetic fixture text.'; } } },
     '@sapphire/discord.js-utilities': { PaginatedMessage: class {
       addPageEmbed() { return this; } async run() { call('lyricsPages'); }
@@ -63,6 +65,9 @@ function fixture(name, options = {}) {
     'discord.js': discord, './lifecycle': { trackCollector: value => value, isStopping: () => false },
   });
   dependencies['../../lib/pagedList'] = { pagedList };
+  dependencies['../../lib/utils/music/queueDisplay'] = load('packages/bot/src/lib/utils/music/queueDisplay.ts', {
+    'discord.js': discord, '../../pagedList': { pagedList },
+  });
   const listeners = {};
   for (const event of ['musicSongPause', 'musicSongResume', 'musicSongSkipNotify']) {
     const exports = load(`packages/bot/src/listeners/${event}.ts`, dependencies);
@@ -150,4 +155,28 @@ test('/lyrics handles synthetic provider output without external requests', asyn
 test('/music-test refuses an occupied player without loading or playing audio', async () => {
   const f = fixture('music-test'); await f.run();
   assert.match(f.responses[0], /player or queue is in use/); assert.equal(f.calls.length, 0);
+});
+
+test('/autoplay enables the voice-session setting and acknowledges the change', async () => {
+  const f = fixture('autoplay', { enabled: true }); await f.run();
+  assert.equal(f.calls[0].method, 'autoplay'); assert.equal(f.calls[0].value, true);
+  assert.match(f.responses[0], /Autoplay is on/);
+});
+
+test('/play does not join voice for an unavailable playlist and edits its deferred reply', async () => {
+  const f = fixture('play', { query: 'fixture' }, ['Playlist is unavailable.', []]);
+  f.queue.player = null;
+  f.queue.createPlayer = () => { throw Error('Should not join for an empty result'); };
+  await f.run();
+  assert.equal(f.interaction.deferred, true); assert.equal(f.calls.length, 0);
+  assert.match(f.responses[0].content, /unavailable/);
+});
+
+test('/play rechecks voice membership after loading and reports failed startup', async () => {
+  const left = fixture('play', { query: 'fixture' });
+  left.interaction.guild.voiceStates.cache.clear(); await left.run();
+  assert.match(left.responses[0], /Join a voice channel/); assert.equal(left.calls.length, 0);
+  const failed = fixture('play', { query: 'fixture' });
+  failed.setCurrent(null); failed.queue.start = async () => false; await failed.run();
+  assert.match(failed.responses[0], /playback could not start/);
 });

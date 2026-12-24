@@ -5,6 +5,7 @@
   "main": "dist/index.js",
   "keywords": [],
   "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "npx tsc",
     "copy-scripts": "npx ncp ./scripts ./dist/",
     "dev": "npm run build && npm run copy-scripts && npm run start",

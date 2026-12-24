@@ -19,7 +19,7 @@ export type { CommandType, CommandPermissionsResponseOkay, CommandPermissionsRes
 
 // Only these registered commands run the bot's isCommandDisabled precondition.
 const toggleableCommands = new Set([
-  "bassboost", "karaoke", "leave", "lyrics", "move", "nightcore",
+  "autoplay", "bassboost", "karaoke", "leave", "lyrics", "move", "nightcore",
   "pause", "play", "queue", "remove", "resume", "seek", "shuffle",
   "skip", "skipto", "summon", "vaporwave", "volume",
 ]);

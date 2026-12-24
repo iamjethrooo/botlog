@@ -1,7 +1,7 @@
 import { commandError } from '@bbc-bot/node/userErrors.cjs';
 import { container } from '@sapphire/framework';
 import type { Interaction, ContextMenuCommandInteraction } from 'discord.js';
-import Logger from '../lib/utils/logger';
+import Logger from './utils/logger';
 
 function logCommandFailure(message: string, commandName: string | undefined, error: unknown) {
   const details = error as {
