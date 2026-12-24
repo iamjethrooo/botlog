@@ -66,8 +66,14 @@ function dbCheck(name, phase) {
     '--entrypoint', 'node', report.testImage || toolsImage, '/checks/release-database.cjs', phase]);
 }
 function verifyImages() {
+  // Git archives and Windows checkouts may differ only in text line endings.
+  // Keep binary assets and production dependency records exact.
   const fingerprintSource = `const fs=require('fs'),crypto=require('crypto'),hash=crypto.createHash('sha256');
-    function walk(dir){for(const name of fs.readdirSync(dir).sort()){const file=dir+'/'+name;if(fs.statSync(file).isDirectory())walk(file);else{hash.update(file);hash.update(fs.readFileSync(file));}}}
+    function walk(dir){for(const name of fs.readdirSync(dir).sort()){const file=dir+'/'+name;if(fs.statSync(file).isDirectory())walk(file);else{
+      hash.update(file);const bytes=fs.readFileSync(file);
+      const text=['.ts','.tsx','.js','.jsx','.cjs','.mjs','.css','.json','.html'].some(extension=>file.endsWith(extension));
+      hash.update(text?bytes.toString('utf8').split(String.fromCharCode(13,10)).join(String.fromCharCode(10)):bytes);
+    }}}
     for(const dir of ['api','bot','dashboard'])walk('/app/packages/'+dir+'/src');
     const lock=JSON.parse(fs.readFileSync('/app/node_modules/.package-lock.json'));
     const dependencies=Object.entries(lock.packages).filter(([key,value])=>!value.dev).map(([key,value])=>[key,
@@ -105,6 +111,10 @@ async function nodeChecks() {
   fs.cpSync(path.join(root, '.github'), path.join(context, '.github'), { recursive: true });
   fs.mkdirSync(path.join(context, 'metadata'));
   fs.copyFileSync(path.join(root, '.dockerignore'), path.join(context, 'metadata/dockerignore'));
+  // Runtime images exclude verification scripts; offline tests still need these fixtures.
+  fs.mkdirSync(path.join(context, 'docker'), { recursive: true });
+  for (const file of ['verify-music-providers.cjs', 'verify-youtube-compatibility.cjs'])
+    fs.copyFileSync(path.join(root, 'docker', file), path.join(context, 'docker', file));
   const dockerfile = path.join(directory, 'checks.Dockerfile');
   fs.writeFileSync(dockerfile, source + '\nCOPY --from=fixture / /app/\nCOPY --from=fixture /metadata/dockerignore /app/.dockerignore\nRUN npx --no-install prisma generate\nCMD ["npm","run","check"]\n');
   const tag = 'botlog-release-check-tests:' + suffix;
