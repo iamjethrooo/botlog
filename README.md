@@ -576,6 +576,12 @@ in Lavalink's `application.yml` and the bot's `LAVA_PASS`. The bot connects to
 port is published to the host. The health check authenticates a version request;
 also verify the YouTube plugin and a search result before enabling music commands.
 
+The bot retries its Lavalink WebSocket connection every five seconds without an
+attempt limit, including when Lavalink is unavailable at bot startup or restarts
+later. Music commands report the audio server as offline until the connection
+is restored; restarting the bot is not required. Reconnecting does not guarantee
+that an interrupted track resumes after a full Lavalink restart.
+
 Start private Lavalink configuration from
 [`docker/lavalink.application.example.yml`](docker/lavalink.application.example.yml).
 The development provider check uses this same configuration, with a disposable
@@ -592,8 +598,9 @@ never put it in this checkout's tracked configuration or the bot environment.
 
 If the provider cannot stream a queued track, the bot reports the failure and
 skips it. Failed tracks bypass repeat mode. When no tracks remain after a
-failure, it disconnects with a playback-failure message; the normal 30-second
-inactivity notice is reserved for a queue that finishes normally. A stuck track
+failure, it disconnects with a playback-failure message. When the queue finishes
+normally or playback is paused, the bot stays in voice without an inactivity
+timeout. Use `/leave` or the player's Stop button to disconnect. A stuck track
 is stopped and skipped. Provider exceptions are logged without raw URLs or
 credentials, and a missing music message cannot prevent voice cleanup.
 

@@ -6,7 +6,7 @@ const ts = require('typescript');
 const { Node } = require('lavaclient');
 const { EventEmitter } = require('node:events');
 
-function clientFixture(env = {}) {
+function clientFixture(env = {}, connection = {}) {
   const exports = {};
   const source = fs.readFileSync('packages/bot/src/lib/utils/queue/QueueClient.ts', 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
@@ -18,7 +18,7 @@ function clientFixture(env = {}) {
   } });
   const commands = [];
   const client = new exports.QueueClient({ options: { redis: {} },
-    connection: { host: '127.0.0.1', port: 1, password: 'fixture', secure: false },
+    connection: { host: '127.0.0.1', port: 1, password: 'fixture', secure: false, ...connection },
     sendGatewayPayload: (id, command) => commands.push({ id, command }) });
   return { client, commands };
 }
@@ -26,6 +26,73 @@ const track = { encoded: 'saved-encoded-track', info: {
   title: 'Fixture', uri: null, length: 6000, identifier: 'sample', author: 'Fixture',
   isSeekable: true, isStream: false, position: 0, sourceName: 'http', artworkUrl: null, isrc: null,
 }, pluginInfo: {}, userData: {} };
+
+test('audio reconnects after initial unavailability and repeated Lavalink restarts', { timeout: 45000 }, async t => {
+  const { WebSocketServer } = require('ws');
+  const { once } = require('node:events');
+  let server;
+  let session = 0;
+  async function startServer(port) {
+    server = new WebSocketServer({ host: '127.0.0.1', port });
+    server.on('connection', (socket, request) => {
+      assert.equal(request.url, '/v4/websocket');
+      assert.equal(request.headers.authorization, 'fixture');
+      assert.equal(request.headers['user-id'], '123456789');
+      socket.send(JSON.stringify({ op: 'ready', resumed: false, sessionId: `session-${++session}` }));
+    });
+    await once(server, 'listening');
+    return server.address().port;
+  }
+  async function stopServer() {
+    const closed = once(server, 'close');
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+    await closed;
+  }
+  function nextEvent(emitter, event) {
+    return new Promise(resolve => emitter.once(event, resolve));
+  }
+  const port = await startServer(0);
+  await stopServer();
+  const { client } = clientFixture({}, { port });
+  client.api.session = id => ({ id, update: async () => {} });
+  client.on('error', () => {}); // Connection refusals are expected during outages.
+  t.after(async () => {
+    client.ws.options.reconnecting = false;
+    client.disconnect();
+    if (server.address()) await stopServer();
+  });
+  assert.equal(client.ws.options.reconnecting.delay, 5000);
+  assert.equal(client.ws.options.reconnecting.tries, Infinity);
+
+  const initiallyUnavailable = nextEvent(client, 'error');
+  let ready = nextEvent(client, 'ready');
+  client.connect({ userId: '123456789' });
+  await initiallyUnavailable;
+  assert.equal(client.ws.active, false);
+  await startServer(port);
+  await ready;
+  assert.equal(client.ws.active, true);
+  assert.equal(client.ws.session.id, 'session-1');
+
+  for (let restart = 0; restart < 2; restart++) {
+    const disconnected = nextEvent(client, 'disconnected');
+    const unavailable = nextEvent(client, 'error');
+    ready = nextEvent(client, 'ready');
+    await stopServer();
+    assert.equal((await disconnected).reconnecting, true);
+    await unavailable; // Allow a retry to fail before bringing the server back.
+    assert.equal(client.ws.active, false);
+    await startServer(port);
+    await ready;
+    assert.equal(client.ws.active, true);
+    assert.equal(client.ws.session.id, `session-${restart + 2}`);
+  }
+
+  const disconnected = nextEvent(client, 'disconnected');
+  client.disconnect();
+  assert.equal((await disconnected).reconnecting, false);
+});
 
 test('Lavalink 4 results preserve the saved queue and Spotify track contract', async () => {
   const { client } = clientFixture();
@@ -164,6 +231,59 @@ test('a stuck track stops and finishes even if the error notice cannot be delive
   await new Promise(setImmediate);
   assert.equal(f.stopped(), 1);
   assert.deepEqual(f.events, ['finish']);
+});
+
+test('a normally finished queue cleans up its embed and stays in voice', async () => {
+  const exports = {};
+  let deleted = false;
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('packages/bot/src/listeners/musicFinish.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, experimentalDecorators: true },
+  }).outputText, { exports, require(id) {
+    if (id === '@sapphire/framework') return { Listener: class {}, container: { client: { leaveTimers: {} } } };
+    if (id === '@sapphire/decorators') return { ApplyOptions: () => value => value };
+    if (id === '../lib/lifecycle') return { setTimeout: () => { throw Error('Unexpected inactivity timer'); } };
+    if (id === '../lib/utils/music/buttonsCollector') return { deletePlayerEmbed: async () => { deleted = true; } };
+    if (id === '../lib/utils/music/handleOptions') return { inactivityTime: () => 30000 };
+    if (id === '../lib/utils/logger') return { default: { warn() {} } };
+    return require(id);
+  } });
+  const queue = { player: { id: 'fixture' }, getTextChannel: async () => null,
+    leave: async () => { throw Error('A finished queue should stay connected'); } };
+  await new exports.MusicFinishListener().run(queue);
+  assert.equal(deleted, true);
+});
+
+test('pause and resume stay connected without an inactivity timer; Stop still leaves', async () => {
+  const exports = {}, collector = new EventEmitter();
+  collector.empty = () => {};
+  let paused = false, left = false, updates = 0;
+  const queue = { guildID: 'fixture', get paused() { return paused; },
+    getTextChannel: async () => ({}), pause: async () => { paused = true; }, resume: async () => { paused = false; },
+    leave: async () => { left = true; }, tracks: async () => [],
+    player: { adjustedPosition: 0, track: null, volume: 20, get paused() { return paused; } } };
+  const client = { music: { queues: { get: () => queue } }, leaveTimers: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('packages/bot/src/lib/utils/music/buttonsCollector.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, require(id) {
+    if (id === '@sapphire/framework') return { container: { client } };
+    if (id === './NowPlayingEmbed') return { NowPlayingEmbed: class { async NowPlayingEmbed() { return {}; } } };
+    if (id === '../logger') return { default: { error() {} } };
+    if (id === '../../lifecycle') return { trackCollector: value => value, isStopping: () => false,
+      setTimeout: () => { throw Error('Unexpected pause inactivity timer'); }, clearTimeout() {} };
+    return require(id);
+  } });
+  const message = { guildId: 'fixture', createMessageComponentCollector: () => collector,
+    member: { voice: { channel: { members: new Map([['user', {}]]) } } } };
+  await exports.default(message, {});
+  const [collect] = collector.listeners('collect');
+  const interaction = { customId: 'playPause', user: { id: 'user' }, update: async () => { updates++; } };
+  await collect(interaction);
+  assert.equal(paused, true); assert.equal(left, false);
+  assert.equal(Object.keys(client.leaveTimers).length, 0);
+  await collect(interaction);
+  assert.equal(paused, false); assert.equal(left, false); assert.equal(updates, 2);
+  await collect({ ...interaction, customId: 'stop' });
+  assert.equal(left, true);
 });
 
 test('a failed empty queue disconnects without scheduling an inactivity notice', async () => {

@@ -32,6 +32,9 @@ export class QueueClient extends Node {
         tls: connection.secure,
       },
       discord: { sendGatewayCommand: sendGatewayPayload },
+      // Reconnection is opt-in in lavalink-ws-client. Keep retrying through
+      // startup failures and server restarts, including extended outages.
+      ws: { reconnecting: { delay: 5_000, tries: Infinity } },
     });
     this.queues = new QueueStore(
       this,

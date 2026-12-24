@@ -1,11 +1,10 @@
-import { Time } from "@sapphire/time-utilities";
 import type { Message, MessageComponentInteraction } from "discord.js";
 import { container } from "@sapphire/framework";
 import type { Queue } from "../queue/Queue";
 import { NowPlayingEmbed } from "./NowPlayingEmbed";
 import type { Song } from "../queue/Song";
 import Logger from "../logger";
-import { setTimeout, clearTimeout, trackCollector, isStopping } from '../../lifecycle';
+import { trackCollector, isStopping } from '../../lifecycle';
 
 export default async function buttonsCollector(message: Message, song: Song) {
   const { client } = container;
@@ -15,8 +14,6 @@ export default async function buttonsCollector(message: Message, song: Song) {
 
   if (!channel) return;
   const collector = trackCollector(message.createMessageComponentCollector());
-  const maxLimit = Time.Minute * 30;
-  let timer: NodeJS.Timeout | undefined;
 
   collector.on("collect", async (i: MessageComponentInteraction) => {
     if (isStopping()) return;
@@ -31,12 +28,7 @@ export default async function buttonsCollector(message: Message, song: Song) {
     if (i.customId === "playPause") {
       if (queue.paused) {
         await queue.resume();
-        clearTimeout(client.leaveTimers[queue.guildID]!);
       } else {
-        client.leaveTimers[queue.guildID] = setTimeout(async () => {
-          await channel.send(":zzz: Leaving due to inactivity");
-          await queue.leave();
-        }, maxLimit);
         await queue.pause();
       }
 
@@ -57,12 +49,10 @@ export default async function buttonsCollector(message: Message, song: Song) {
       return;
     }
     if (i.customId === "stop") {
-      clearTimeout(timer);
       await queue.leave();
       return;
     }
     if (i.customId === "next") {
-      clearTimeout(timer);
       await queue.next({ skipped: true });
       return;
     }
@@ -105,10 +95,6 @@ export default async function buttonsCollector(message: Message, song: Song) {
       return;
     }
     return;
-  });
-
-  collector.on("end", async () => {
-    clearTimeout(timer);
   });
 
   return collector;
