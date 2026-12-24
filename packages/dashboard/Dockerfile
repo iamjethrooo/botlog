@@ -34,6 +34,7 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY prisma/migrations ./prisma/migrations
 COPY docker ./docker
+COPY scripts/reconciliation.cjs ./scripts/reconciliation.cjs
 USER node
 WORKDIR /app/packages/dashboard
 CMD ["node", "/app/docker/dashboard-start.cjs"]

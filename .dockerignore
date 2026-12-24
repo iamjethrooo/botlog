@@ -33,3 +33,6 @@ prisma/migrations/**
 docker/*.example
 docker/*.md
 docker/verify*
+
+!scripts/
+!scripts/reconciliation.cjs
