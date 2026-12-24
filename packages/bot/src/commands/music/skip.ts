@@ -25,6 +25,7 @@ export class SkipCommand extends Command {
     const queue = music.queues.get(interaction.guildId!);
 
     const track = await queue.getCurrentTrack();
+    if (!track) return interaction.reply('There is no current track to skip.');
     await queue.next({ skipped: true });
 
     client.emit('musicSongSkipNotify', interaction, track);

@@ -441,7 +441,9 @@ export class Queue {
   }
 
   public async skipTo(position: number): Promise<void> {
-    await this.store.redis.ltrim(this.keys.next, 0, position - 1);
+    // Upcoming tracks are stored in reverse order; retain the requested track
+    // and everything after it, then pop it into the current-track slot.
+    await this.store.redis.ltrim(this.keys.next, 0, -position);
     await this.next({ skipped: true });
   }
 

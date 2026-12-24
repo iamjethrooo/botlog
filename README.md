@@ -604,6 +604,12 @@ timeout. Use `/leave` or the player's Stop button to disconnect. A stuck track
 is stopped and skipped. Provider exceptions are logged without raw URLs or
 credentials, and a missing music message cannot prevent voice cleanup.
 
+`/queue` shows the current track and pages of ten upcoming tracks, including a
+clear response when no upcoming tracks remain. Positions used by `/remove`,
+`/move`, and `/skipto` refer to the numbered upcoming tracks, starting at 1;
+the current track is separate. `/move` confirms the new position, and `/skip`
+reports when there is no current track to skip.
+
 Start the audio project through the approved rollout with
 `docker --context desktop-linux compose --env-file NUL -p botlog-production-audio -f docker/lavalink.compose.yml up -d --no-build --pull never --wait`.
 Keep the previous bot runtime file, command-toggle settings, pinned images, and

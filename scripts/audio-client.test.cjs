@@ -187,6 +187,25 @@ test('saved queues play encoded strings and finish or skip the final track clean
   assert.equal(f.stopped(), 1); assert.deepEqual(f.events, ['play', 'finish']);
 });
 
+test('skip-to follows displayed positions in the reversed Redis queue', async () => {
+  for (const position of [1, 2, 4]) {
+    const f = queueFixture();
+    let entries = [4, 3, 2, 1].map(number => JSON.stringify({ title: `Track ${number}` }));
+    let current;
+    f.queue.store.redis.ltrim = async (_key, start, end) => {
+      const last = end < 0 ? entries.length + end : end;
+      entries = entries.slice(start, last + 1);
+    };
+    f.queue.store.redis.rpopset = async () => { current = entries.pop(); return current; };
+    f.queue.refresh = async () => {};
+    f.queue.start = async () => true;
+    await f.queue.skipTo(position);
+    assert.equal(JSON.parse(current).title, `Track ${position}`);
+    assert.deepEqual(entries.map(entry => JSON.parse(entry).title),
+      [4, 3, 2, 1].filter(number => number > position).map(number => `Track ${number}`));
+  }
+});
+
 test('a failed audio start leaves the queue without announcing a playing song', async () => {
   const f = queueFixture(); f.queue.createPlayer(); let left = false;
   f.player.play = async () => { throw Error('Audio unavailable'); };

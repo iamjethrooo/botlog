@@ -45,7 +45,7 @@ export class MoveCommand extends Command {
     }
 
     await queue.moveTracks(currentPosition - 1, newPosition - 1);
-    return;
+    return interaction.reply(`Moved track ${currentPosition} to position ${newPosition}.`);
   }
 
   public override registerApplicationCommands(
