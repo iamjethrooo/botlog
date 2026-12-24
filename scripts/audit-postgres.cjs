@@ -50,8 +50,16 @@ async function main() {
     const port = socket.address().port;
     await new Promise(resolve => socket.close(resolve));
     run('initdb', ['-D', cluster, '-U', 'audit_fixture', '--auth=trust', '--no-locale', '-E', 'UTF8'], { stdio: 'ignore' });
+    // Every fixture connection uses loopback TCP; avoid runner-owned socket directories.
+    fs.appendFileSync(path.join(cluster, 'postgresql.conf'), "\nunix_socket_directories = ''\n");
     started = true;
-    run('pg_ctl', ['-D', cluster, '-l', path.join(directory, 'postgres.log'), '-o', '-h 127.0.0.1 -c timezone=UTC -p ' + port, '-w', 'start'], { stdio: 'ignore' });
+    try {
+      run('pg_ctl', ['-D', cluster, '-l', path.join(directory, 'postgres.log'), '-o', '-h 127.0.0.1 -c timezone=UTC -p ' + port, '-w', 'start'], { stdio: 'ignore' });
+    } catch (error) {
+      const log = path.join(directory, 'postgres.log');
+      if (fs.existsSync(log)) console.error(fs.readFileSync(log, 'utf8'));
+      throw error;
+    }
     const url = 'postgresql://audit_fixture@127.0.0.1:' + port + '/postgres?connection_limit=2';
     fs.cpSync(path.join(root, 'prisma'), path.join(directory, 'prisma'), { recursive: true });
     execFileSync(process.execPath, [path.join(root, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'], {

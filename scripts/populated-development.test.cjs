@@ -72,8 +72,16 @@ async function main() {
     const port = socket.address().port;
     await new Promise(resolve => socket.close(resolve));
     run('initdb', ['-D', cluster, '-U', 'development_fixture', '--auth=trust', '--no-locale', '-E', 'UTF8'], { stdio: 'ignore' });
+    // Every fixture connection uses loopback TCP; avoid runner-owned socket directories.
+    fs.appendFileSync(path.join(cluster, 'postgresql.conf'), "\nunix_socket_directories = ''\n");
     started = true;
-    run('pg_ctl', ['-D', cluster, '-l', path.join(directory, 'postgres.log'), '-o', '-h 127.0.0.1 -c timezone=UTC -p ' + port, '-w', 'start'], { stdio: 'ignore' });
+    try {
+      run('pg_ctl', ['-D', cluster, '-l', path.join(directory, 'postgres.log'), '-o', '-h 127.0.0.1 -c timezone=UTC -p ' + port, '-w', 'start'], { stdio: 'ignore' });
+    } catch (error) {
+      const log = path.join(directory, 'postgres.log');
+      if (fs.existsSync(log)) console.error(fs.readFileSync(log, 'utf8'));
+      throw error;
+    }
     const url = 'postgresql://development_fixture@127.0.0.1:' + port + '/postgres?connection_limit=4';
     const connection = ['-h','127.0.0.1','-p',String(port),'-U','development_fixture'];
     fs.mkdirSync(path.join(schemaDirectory, 'migrations'), { recursive: true });
