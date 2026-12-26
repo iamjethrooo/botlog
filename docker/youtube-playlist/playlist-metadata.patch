@@ -1,0 +1,117 @@
+diff --git a/common/src/main/java/dev/lavalink/youtube/clients/Web.java b/common/src/main/java/dev/lavalink/youtube/clients/Web.java
+--- a/common/src/main/java/dev/lavalink/youtube/clients/Web.java
++++ b/common/src/main/java/dev/lavalink/youtube/clients/Web.java
+@@ -189,19 +189,28 @@ public class Web extends StreamingNonMusicClient {
+ 
+     @NotNull
+     protected JsonBrowser extractPlaylistVideoList(@NotNull JsonBrowser json) {
+-        return json.get("contents")
++        JsonBrowser sections = json.get("contents")
+                 .get("twoColumnBrowseResultsRenderer")
+                 .get("tabs")
+                 .index(0)
+                 .get("tabRenderer")
+                 .get("content")
+                 .get("sectionListRenderer")
+-                .get("contents")
+-                .index(0)
+-                .get("itemSectionRenderer")
+-                .get("contents")
+-                .index(0)
+-                .get("playlistVideoListRenderer");
++                .get("contents");
++
++        for (JsonBrowser section : sections.values()) {
++            JsonBrowser items = section.get("itemSectionRenderer");
++            for (JsonBrowser item : items.get("contents").values()) {
++                if (!item.get("playlistVideoListRenderer").isNull()) {
++                    return item.get("playlistVideoListRenderer");
++                }
++                if (!item.get("lockupViewModel").isNull()) {
++                    return items;
++                }
++            }
++        }
++
++        return json.get("playlistVideoListRenderer");
+     }
+ 
+     @Override
+@@ -214,6 +223,14 @@ public class Web extends StreamingNonMusicClient {
+             videoList = contents;
+         }
+ 
++        for (JsonBrowser item : videoList.values()) {
++            String token = item.get("continuationItemViewModel").get("continuationCommand")
++                    .get("innertubeCommand").get("continuationCommand").get("token").text();
++            if (!DataFormatTools.isNullOrEmpty(token)) {
++                return token;
++            }
++        }
++
+         return videoList.values()
+                 .stream()
+                 .filter(item -> !item.get("continuationItemRenderer").isNull())
+diff --git a/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java b/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java
+--- a/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java
++++ b/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java
+@@ -368,6 +368,15 @@ public abstract class NonMusicClient implements Client {
+         }
+ 
+         for (JsonBrowser track : json.values()) {
++            JsonBrowser lockup = track.get("lockupViewModel");
++            if (!lockup.isNull()) {
++                AudioTrack audioTrack = extractPlaylistLockup(lockup, source);
++                if (audioTrack != null) {
++                    tracks.add(audioTrack);
++                }
++                continue;
++            }
++
+             JsonBrowser item = track.get("playlistVideoRenderer");
+             JsonBrowser authorJson = item.get("shortBylineText");
+ 
+@@ -384,6 +393,43 @@ public abstract class NonMusicClient implements Client {
+         }
+     }
+ 
++    @Nullable
++    protected AudioTrack extractPlaylistLockup(@NotNull JsonBrowser lockup,
++                                                @NotNull YoutubeAudioSourceManager source) {
++        if (!"LOCKUP_CONTENT_TYPE_VIDEO".equals(lockup.get("contentType").text())) {
++            return null;
++        }
++
++        String videoId = lockup.get("contentId").text();
++        JsonBrowser metadata = lockup.get("metadata").get("lockupMetadataViewModel");
++        String title = metadata.get("title").get("content").text();
++        if (videoId == null || !videoId.matches("[A-Za-z0-9_-]{11}") || DataFormatTools.isNullOrEmpty(title)) {
++            return null;
++        }
++
++        String durationText = null;
++        for (JsonBrowser overlay : lockup.get("contentImage").get("thumbnailViewModel").get("overlays").values()) {
++            for (JsonBrowser badge : overlay.get("thumbnailBottomOverlayViewModel").get("badges").values()) {
++                String text = badge.get("thumbnailBadgeViewModel").get("text").text();
++                if (text != null && text.matches("[0-9]+(?::[0-9]{2}){1,2}")) {
++                    durationText = text;
++                    break;
++                }
++            }
++        }
++
++        // Deleted, private, upcoming and live entries have no finite duration badge.
++        if (durationText == null) {
++            return null;
++        }
++
++        String author = metadata.get("metadata").get("contentMetadataViewModel")
++            .get("metadataRows").index(0).get("metadataParts").index(0).get("text").get("content").text();
++        author = DataFormatTools.defaultOnNull(author, "Unknown artist");
++        return buildAudioTrack(source, lockup, title, author,
++            DataFormatTools.durationTextToMillis(durationText), videoId, false);
++    }
++
+     @Nullable
+     protected AudioTrack extractAudioTrack(@NotNull JsonBrowser json,
+                                            @NotNull YoutubeAudioSourceManager source) {

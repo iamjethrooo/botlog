@@ -671,6 +671,14 @@ Startup, production-account token refresh, and automatic bot reconnection were
 verified for this rollout; provider playback remains unverified. The previous
 plugin and runtime files are retained with the private audio release records.
 
+YouTube's newer playlist metadata layout needs the focused
+[playlist parser patch and verification tools](docker/youtube-playlist/README.md)
+for this pinned revision. The patch was deployed on 24 December 2026. Production
+loaded 600 tracks from the reported playlist, and the isolated verification
+checked metadata and order across six pages. Lavalink is healthy and the bot
+reconnected automatically without restarting.
+The existing six-page default limits that import even when the playlist is larger.
+
 Under **Service monitoring**, choose an operator text channel and enable alerts.
 They are disabled by default. The bot checks Discord, Redis, the audio connection,
 and database/API every 30 seconds. A sustained 90-second failure produces one

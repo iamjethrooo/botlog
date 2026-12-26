@@ -2,3 +2,4 @@
 docker/postgres-init.sh text eol=lf
 docker/scheduling/*.service text eol=lf
 docker/scheduling/*.timer text eol=lf
+docker/youtube-playlist/*.patch text eol=lf -whitespace
