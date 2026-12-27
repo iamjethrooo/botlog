@@ -55,7 +55,18 @@ diff --git a/common/src/main/java/dev/lavalink/youtube/clients/Web.java b/common
 diff --git a/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java b/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java
 --- a/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java
 +++ b/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusicClient.java
-@@ -368,6 +368,15 @@ public abstract class NonMusicClient implements Client {
+@@ -31,8 +31,10 @@ import org.slf4j.LoggerFactory;
+ import java.io.IOException;
+ import java.nio.charset.StandardCharsets;
+ import java.util.ArrayList;
++import java.util.HashSet;
+ import java.util.List;
+ import java.util.Objects;
++import java.util.Set;
+ import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+ import java.util.stream.Collectors;
+@@ -368,6 +370,15 @@ public abstract class NonMusicClient implements Client {
          }
  
          for (JsonBrowser track : json.values()) {
@@ -71,7 +82,7 @@ diff --git a/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusic
              JsonBrowser item = track.get("playlistVideoRenderer");
              JsonBrowser authorJson = item.get("shortBylineText");
  
-@@ -384,6 +393,43 @@ public abstract class NonMusicClient implements Client {
+@@ -384,6 +395,43 @@ public abstract class NonMusicClient implements Client {
          }
      }
  
@@ -115,3 +126,19 @@ diff --git a/common/src/main/java/dev/lavalink/youtube/clients/skeleton/NonMusic
      @Nullable
      protected AudioTrack extractAudioTrack(@NotNull JsonBrowser json,
                                             @NotNull YoutubeAudioSourceManager source) {
+@@ -525,8 +573,14 @@ public abstract class NonMusicClient implements Client {
+ 
+         String continuationsToken = extractPlaylistContinuationToken(playlistVideoList);
+         int currentPageCount = 0;
++        Set<String> seenContinuations = new HashSet<>();
++
++        // Zero explicitly requests the complete playlist; positive page limits still apply.
++        while (continuationsToken != null && (playlistPageCount == 0 || ++currentPageCount < playlistPageCount)) {
++            if (!seenContinuations.add(continuationsToken)) {
++                throw new FriendlyException("Playlist pagination repeated a continuation token.", SUSPICIOUS, null);
++            }
+ 
+-        while (continuationsToken != null && ++currentPageCount < playlistPageCount) {
+             ClientConfig clientConfig = getBaseClientConfig(httpInterface)
+                 .withRootField("continuation", continuationsToken)
+                 .setAttributes(httpInterface);

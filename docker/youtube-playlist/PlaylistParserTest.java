@@ -13,6 +13,11 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import com.sedmelluq.discord.lavaplayer.tools.FriendlyException;
+import com.sedmelluq.discord.lavaplayer.tools.io.HttpInterface;
+import com.sedmelluq.discord.lavaplayer.track.AudioPlaylist;
+import dev.lavalink.youtube.clients.ClientConfig;
+import org.apache.http.client.methods.HttpPost;
 
 /** Offline metadata tests. No HTTP request, player, Discord session or audio stream. */
 public class PlaylistParserTest extends Web {
@@ -39,6 +44,46 @@ public class PlaylistParserTest extends Web {
         return "{\"contents\":{\"twoColumnBrowseResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{"
             + "\"content\":{\"sectionListRenderer\":{\"contents\":[{\"itemSectionRenderer\":{\"contents\":["
             + entries + "]}}]}}}}]}}}";
+    }
+
+    private static String continuation(String token) {
+        return "{\"continuationItemViewModel\":{\"continuationCommand\":{\"innertubeCommand\":{"
+            + "\"continuationCommand\":{\"token\":\"" + token + "\"}}}}}";
+    }
+
+    private static class PagedWeb extends Web {
+        private final boolean repeatToken;
+        private int pages = 1;
+
+        PagedWeb(int limit, boolean repeatToken) {
+            setPlaylistPageCount(limit);
+            this.repeatToken = repeatToken;
+        }
+
+        @Override
+        public ClientConfig getBaseClientConfig(HttpInterface http) {
+            return new ClientConfig().withClientName("WEB");
+        }
+
+        @Override
+        protected JsonBrowser loadPlaylistResult(HttpInterface http, String playlistId) {
+            try {
+                String initial = page(lockup("aaaaaaaaaaa", "1:00") + "," + continuation("page-2"));
+                return JsonBrowser.parse(initial.substring(0, initial.length() - 1)
+                    + ",\"metadata\":{\"playlistMetadataRenderer\":{\"title\":\"Offline playlist\"}}}");
+            } catch (Exception error) { throw new RuntimeException(error); }
+        }
+
+        @Override
+        protected JsonBrowser loadJsonResponse(HttpInterface http, HttpPost request, String context) {
+            pages++;
+            String entries = lockup("bbbbbbbbbbb", "1:00");
+            if (pages < 9) entries += "," + continuation(repeatToken ? "page-2" : "page-" + (pages + 1));
+            try {
+                return JsonBrowser.parse("{\"onResponseReceivedActions\":[{\"appendContinuationItemsAction\":{"
+                    + "\"continuationItems\":[" + entries + "]}}]}");
+            } catch (Exception error) { throw new RuntimeException(error); }
+        }
     }
 
     private List<AudioTrack> tracks(String json, YoutubeAudioSourceManager source) throws Exception {
@@ -103,6 +148,22 @@ public class PlaylistParserTest extends Web {
             equal("bbbbbbbbbbb", parsed.get(0).getIdentifier());
             equal("Playlist title", extractPlaylistName(JsonBrowser.parse("{\"metadata\":{\"playlistMetadataRenderer\":{\"title\":\"Playlist title\"}}}")));
             equal("Unavailable playlist", extractPlaylistError(JsonBrowser.parse("{\"alerts\":[{\"alertRenderer\":{\"type\":\"ERROR\",\"text\":{\"simpleText\":\"Unavailable playlist\"}}}]}")));
+            PagedWeb unlimited = new PagedWeb(0, false);
+            AudioPlaylist full = (AudioPlaylist) unlimited.loadPlaylist(source, null, "PLoffline", null);
+            equal(9, unlimited.pages);
+            equal(9, full.getTracks().size());
+            PagedWeb capped = new PagedWeb(6, false);
+            equal(6, ((AudioPlaylist) capped.loadPlaylist(source, null, "PLoffline", null)).getTracks().size());
+            equal(6, capped.pages);
+            PagedWeb firstPage = new PagedWeb(1, false);
+            equal(1, ((AudioPlaylist) firstPage.loadPlaylist(source, null, "PLoffline", null)).getTracks().size());
+            equal(1, firstPage.pages);
+            PagedWeb repeated = new PagedWeb(0, true);
+            boolean rejectedRepeatedToken = false;
+            try { repeated.loadPlaylist(source, null, "PLoffline", null); }
+            catch (FriendlyException error) { rejectedRepeatedToken = error.getMessage().contains("repeated a continuation token"); }
+            equal(true, rejectedRepeatedToken);
+            equal(2, repeated.pages);
             System.out.println("Playlist metadata parser: " + assertions + " assertions passed.");
         } finally {
             source.shutdown();

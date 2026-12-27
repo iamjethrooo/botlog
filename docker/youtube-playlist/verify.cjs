@@ -25,7 +25,7 @@ assert.equal(build.parserTests, 'passed');
 const name = 'botlog-playlist-check-' + randomUUID().slice(0, 8);
 const work = fs.mkdtempSync(path.join(path.dirname(reportFile), 'playlist-check-'));
 const configFile = path.join(work, 'application.yml');
-const pageLimit = 6;
+const pageLimit = 0; // Patched plugin: zero loads until YouTube provides no continuation.
 fs.writeFileSync(configFile, JSON.stringify({
   server: { port: 2333, address: '0.0.0.0' },
   lavalink: { server: { password: 'isolated-playlist-check', youtubePlaylistLoadLimit: pageLimit,
@@ -35,10 +35,10 @@ fs.writeFileSync(configFile, JSON.stringify({
 }, null, 2));
 function docker(args) {
   return execFileSync('docker', ['--context', 'desktop-linux', ...args], { encoding: 'utf8', windowsHide: true,
-    timeout: 60000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    timeout: 150000, maxBuffer: 96 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function request(endpoint) {
-  return docker(['exec', name, 'curl', '--fail', '--silent', '--max-time', '40',
+  return docker(['exec', name, 'curl', '--fail', '--silent', '--max-time', '120',
     '-H', 'Authorization: isolated-playlist-check', 'http://127.0.0.1:2333' + endpoint]);
 }
 function expectedTracks(node, tracks) {
@@ -81,14 +81,22 @@ let created = false;
     assert.ok(tracks.every(track => track.encoded && track.info.sourceName === 'youtube' && !track.info.isStream));
     const pages = docker(['logs', name]).split('\n').filter(line => line.includes('(playlist response) {'))
       .map(line => JSON.parse(line.slice(line.indexOf('(playlist response) ') + '(playlist response) '.length)));
-    assert.ok(pages.length > 1 && pages.length <= pageLimit);
+    assert.ok(pages.length > 6, 'Expected pagination beyond the former six-page limit');
+    const finalTokens = [];
+    function findTokens(node) {
+      if (!node || typeof node !== 'object') return;
+      if (node.continuationCommand?.token) finalTokens.push(node.continuationCommand.token);
+      for (const value of Object.values(node)) findTokens(value);
+    }
+    findTokens(pages[pages.length - 1]);
+    assert.equal(finalTokens.length, 0, 'Final response must have no remaining continuation');
     const expected = [];
     pages.forEach(page => expectedTracks(page, expected));
     assert.deepEqual(tracks.map(track => ({ id: track.info.identifier, title: track.info.title,
       author: track.info.author, length: track.info.length })), expected,
     'Returned tracks must preserve metadata and order across every loaded page');
     Object.assign(report, { loadType: result.loadType, tracks: tracks.length, pages: pages.length,
-      orderAndMetadataVerified: true, completed: true });
+      orderAndMetadataVerified: true, playlistEndReached: true, completed: true });
   } finally {
     if (created) {
       const [container] = JSON.parse(docker(['inspect', name]));

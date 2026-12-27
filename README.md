@@ -677,7 +677,14 @@ for this pinned revision. The patch was deployed on 24 December 2026. Production
 loaded 600 tracks from the reported playlist, and the isolated verification
 checked metadata and order across six pages. Lavalink is healthy and the bot
 reconnected automatically without restarting.
-The existing six-page default limits that import even when the playlist is larger.
+The updated plugin supports complete imports with
+`lavalink.server.youtubePlaylistLoadLimit: 0` and rejects repeated continuation
+tokens. It was deployed with that setting on 24 December 2026, and production
+loaded 783 available tracks from the reported playlist. Isolated metadata
+verification reached the playlist's end across nine pages. The bot reconnected
+without restarting, and the previous plugin and configuration remain available
+for rollback. Apply the zero setting only with the updated plugin; see the
+linked build and rollout instructions.
 
 Under **Service monitoring**, choose an operator text channel and enable alerts.
 They are disabled by default. The bot checks Discord, Redis, the audio connection,
